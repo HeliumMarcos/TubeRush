@@ -28,8 +28,10 @@ jobs:
         run: |
           node --test \
             scripts/l1/tests/bitrate-policy.test.cjs \
+            scripts/l1/tests/live-policy.test.cjs \
             scripts/tests/quality_formats.test.cjs \
-            scripts/tests/vp9_fallback.test.cjs
+            scripts/tests/vp9_fallback.test.cjs \
+            scripts/tests/live_controller.test.cjs
 
       - name: Purge jsDelivr cache for @main/u.js
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

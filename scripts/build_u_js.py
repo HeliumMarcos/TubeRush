@@ -179,7 +179,7 @@ exp_stage1 = r"""
   window.__ttExpStage1Loaded = true;
 
   var state = window.__ttExpStage1 = {
-    version: 'exp-stage1-v2',
+    version: 'live-balanced-v3',
     patchedResponses: 0,
     liveVideoIds: Object.create(null),
     preconnectHosts: [],
@@ -236,6 +236,7 @@ exp_stage1 = r"""
 
   // 1. Seed Proxima ULL preference & initial bandwidth floor on cold start
   try {
+    if (getLiveConfig().profile === 'low') {
     var now = Date.now();
     if (!localStorage.getItem('yt-player-proxima-pref')) {
       localStorage.setItem('yt-player-proxima-pref', JSON.stringify({
@@ -259,6 +260,7 @@ exp_stage1 = r"""
         expiration: now + 2592000000,
         creation: now
       }));
+    }
     }
   } catch (_) {}
 
@@ -325,6 +327,7 @@ exp_stage1 = r"""
   }
 
   function applyYtcfgPatches(obj) {
+    if (getLiveConfig().profile !== 'low') return;
     if (!obj || typeof obj !== 'object') return;
     try {
       if (obj.EXPERIMENT_FLAGS && typeof obj.EXPERIMENT_FLAGS === 'object') {
@@ -392,12 +395,12 @@ exp_stage1 = r"""
         if (pc && typeof pc === 'object') {
           var vd = res.videoDetails;
           var isLive = !!(vd && vd.isLive);
-          if (pc.webPlayerConfig && typeof pc.webPlayerConfig === 'object') {
+          if (getLiveConfig().profile === 'low' && pc.webPlayerConfig && typeof pc.webPlayerConfig === 'object') {
             pc.webPlayerConfig.enableProximaLowLatency = true;
           }
           if (isLive) {
             if (vd && vd.videoId) state.liveVideoIds[vd.videoId] = String(vd.latencyClass || 'NORMAL');
-            if (pc.livePlayerConfig && typeof pc.livePlayerConfig === 'object') {
+            if (getLiveConfig().profile === 'low' && pc.livePlayerConfig && typeof pc.livePlayerConfig === 'object') {
               pc.livePlayerConfig.isLiveHeadPlayable = true;
             }
             state.patchedResponses++;
@@ -432,21 +435,29 @@ exp_stage1 = r"""
   var lastRebufferAt = 0;
   var lastVideoSwitchAt = 0;
   var lastSeekJumpAt = 0;
+  var lastMediaSeekAt = 0;
   var weChangedRate = false;
   var lastTimeUpdateTime = 0;
   var manualDvrHold = false;
   var pausedAt = 0;
   var pendingResumeCatchup = false;
+  var resumeRequestedAt = 0;
+  var balancedAligned = false;
   var dropCheckAt = 0;
   var dropBaseDropped = 0;
   var dropBaseTotal = 0;
   var dropHighStreak = 0;
   var dropAdjustedVid = null;
 
+  function requestResumeCatchup() {
+    pendingResumeCatchup = true;
+    resumeRequestedAt = Date.now();
+  }
+
   try {
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible' && !manualDvrHold && getLiveConfig().autoCatchupOnResume) {
-        pendingResumeCatchup = true;
+        requestResumeCatchup();
       }
     }, true);
   } catch (_) {}
@@ -462,8 +473,18 @@ exp_stage1 = r"""
     cachedVideo = document.querySelector('video');
     if (cachedVideo && cachedVideo !== hookedVideo) {
       hookedVideo = cachedVideo;
+      pausedAt = 0;
+      pendingResumeCatchup = false;
+      resumeRequestedAt = 0;
+      var listenerVideo = hookedVideo;
+      function listenCurrent(name, handler, capture) {
+        listenerVideo.addEventListener(name, function (event) {
+          if (hookedVideo !== listenerVideo || !listenerVideo.isConnected) return;
+          handler(event);
+        }, capture);
+      }
       try {
-        hookedVideo.addEventListener('emptied', function () {
+        listenCurrent('emptied', function () {
           manualDvrHold = false;
           pausedAt = 0;
           pendingResumeCatchup = false;
@@ -472,7 +493,7 @@ exp_stage1 = r"""
           lastTimeUpdateTime = 0;
           lastVideoSwitchAt = Date.now();
         }, true);
-        hookedVideo.addEventListener('loadstart', function () {
+        listenCurrent('loadstart', function () {
           manualDvrHold = false;
           pausedAt = 0;
           pendingResumeCatchup = false;
@@ -481,21 +502,21 @@ exp_stage1 = r"""
           lastTimeUpdateTime = 0;
           lastVideoSwitchAt = Date.now();
         }, true);
-        hookedVideo.addEventListener('pause', function () {
+        listenCurrent('pause', function () {
           pausedAt = Date.now();
         }, true);
-        hookedVideo.addEventListener('play', function () {
+        listenCurrent('play', function () {
           if (pausedAt > 0 && Date.now() - pausedAt >= 8000 && !manualDvrHold && getLiveConfig().autoCatchupOnResume) {
-            pendingResumeCatchup = true;
+            requestResumeCatchup();
           }
           pausedAt = 0;
         }, true);
-        hookedVideo.addEventListener('leavepictureinpicture', function () {
+        listenCurrent('leavepictureinpicture', function () {
           if (!manualDvrHold && getLiveConfig().autoCatchupOnResume) {
-            pendingResumeCatchup = true;
+            requestResumeCatchup();
           }
         }, true);
-        hookedVideo.addEventListener('waiting', function () {
+        listenCurrent('waiting', function () {
           lastRebufferAt = Date.now();
           if (weChangedRate) {
             state.rebufferBackoffs++;
@@ -504,7 +525,10 @@ exp_stage1 = r"""
             state.catchupActive = false;
           }
         }, true);
-        hookedVideo.addEventListener('seeking', function () {
+        listenCurrent('seeking', function () {
+          lastMediaSeekAt = Date.now();
+          dropCheckAt = 0;
+          dropHighStreak = 0;
           var vct = hookedVideo.currentTime || 0;
           if (Date.now() - lastVideoSwitchAt > 3500 && hookedVideo.readyState >= 2 && lastTimeUpdateTime > 0 && lastTimeUpdateTime - vct > 12) {
             manualDvrHold = true;
@@ -532,6 +556,15 @@ exp_stage1 = r"""
     state.lastSegDur = 5;
     state.lastLatencyClass = 'NORMAL';
     manualDvrHold = false;
+    balancedAligned = false;
+    pendingResumeCatchup = false;
+    resumeRequestedAt = 0;
+    pausedAt = 0;
+    lastSeekJumpAt = 0;
+    lastMediaSeekAt = 0;
+    dropAdjustedVid = null;
+    dropCheckAt = 0;
+    dropHighStreak = 0;
     lastTimeUpdateTime = 0;
     lastVideoSwitchAt = Date.now();
     try {
@@ -612,30 +645,28 @@ exp_stage1 = r"""
     }
     lastTimeUpdateTime = v.currentTime || 0;
 
-    if (Date.now() - lastRebufferAt < 8000) {
-      var curBhCheck = state.lastBh;
-      if (curBhCheck === null || curBhCheck < 4.0) {
-        restoreBaseRate(v, 'rebuffer-cooldown');
-        return;
-      }
-    }
-
     var liveCfg = getLiveConfig();
+    state.profile = liveCfg.profile;
     if (liveCfg.profile === 'off') {
       pendingResumeCatchup = false;
       restoreBaseRate(v, 'disabled-by-user');
       return;
     }
+    if (liveCfg.profile === 'balanced') restoreBaseRate(v, 'balanced-steady');
 
-    var bufEnd = NaN;
+    var bufEnd = NaN, bufStart = NaN;
     var ll = st ? parseNumeric(st.live_latency_secs || st.live_latency_seconds || st.live_latency || st.liveLatency, st.live_latency_samples) : NaN;
+    var latencyTrusted = isFinite(ll) && ll > 0;
     var bh = st ? parseNumeric(st.buffer_health_seconds || st.buffer_health_secs || st.buffer_health || st.bufferHealth, st.buffer_health_samples) : NaN;
     if (!isFinite(ll) || !isFinite(bh)) {
       try {
         if (typeof p.getDebugText === 'function') {
           var dbgMetrics = safeParseJson(p.getDebugText(true));
           if (dbgMetrics) {
-            if (!isFinite(ll)) ll = parseNumeric(dbgMetrics.rawlivelatency || dbgMetrics.livelatency || dbgMetrics.live_latency);
+            if (!isFinite(ll)) {
+              ll = parseNumeric(dbgMetrics.rawlivelatency || dbgMetrics.livelatency || dbgMetrics.live_latency);
+              latencyTrusted = isFinite(ll) && ll > 0;
+            }
             if (!isFinite(bh)) bh = parseNumeric(dbgMetrics.vbu || dbgMetrics.bufferhealth || dbgMetrics.buffer_health);
           }
         }
@@ -647,6 +678,7 @@ exp_stage1 = r"""
         for (var bi = 0; bi < v.buffered.length; bi++) {
           if (ct >= v.buffered.start(bi) - 0.5 && ct <= v.buffered.end(bi) + 0.5) {
             bufEnd = v.buffered.end(bi);
+            bufStart = v.buffered.start(bi);
             if (!isFinite(bh)) bh = Math.max(0, bufEnd - ct);
             break;
           }
@@ -666,10 +698,19 @@ exp_stage1 = r"""
       ll = bh + Math.min(state.lastSegDur || 5, 2.5);
     }
     if (isFinite(bh) && isFinite(ll) && ll < bh) {
+      latencyTrusted = false;
       ll = bh + 1.0;
     }
     state.lastLl = isFinite(ll) ? Math.round(ll * 100) / 100 : null;
     state.lastBh = isFinite(bh) ? Math.round(bh * 100) / 100 : null;
+    state.latencyTrusted = latencyTrusted;
+
+    // Read fresh metrics before deciding whether the rebuffer cooldown can end.
+    if (Date.now() - lastRebufferAt < 8000 &&
+        (liveCfg.profile === 'balanced' || !isFinite(bh) || bh < 4.0)) {
+      restoreBaseRate(v, 'rebuffer-cooldown');
+      return;
+    }
 
     if (!window.__ttLiveLogAt || Date.now() - window.__ttLiveLogAt > 10000) {
       window.__ttLiveLogAt = Date.now();
@@ -691,7 +732,12 @@ exp_stage1 = r"""
       }
     } catch (_) {}
 
-    if (liveCfg.dropProtection && vid && dropAdjustedVid !== vid && Date.now() - lastVideoSwitchAt > 6000 && typeof v.getVideoPlaybackQuality === 'function') {
+    var stableForDrops = Date.now() - lastVideoSwitchAt >= 30000 &&
+      Date.now() - lastSeekJumpAt >= 10000 && Date.now() - lastRebufferAt >= 10000 &&
+      Date.now() - lastMediaSeekAt >= 10000 &&
+      Math.abs((v.playbackRate || 1) - baseSpeed) < 0.002;
+    if (!stableForDrops) { dropCheckAt = 0; dropHighStreak = 0; }
+    if (liveCfg.dropProtection && stableForDrops && vid && dropAdjustedVid !== vid && typeof v.getVideoPlaybackQuality === 'function') {
       try {
         var qMetrics = v.getVideoPlaybackQuality();
         var curDrop = qMetrics && qMetrics.droppedVideoFrames || 0;
@@ -711,14 +757,22 @@ exp_stage1 = r"""
             dropHighStreak++;
             if (dropHighStreak >= 2 && window.__ttQualityController && window.__ttQualityController.getRows && window.__ttQualityController.select) {
               var qRows = window.__ttQualityController.getRows(vid) || [];
-              var allowedRows = qRows.filter(function (r) { return r && r.allowed && !r.isAuto; });
-              var curRowIdx = allowedRows.findIndex(function (r) { return r.selected; });
-              if (curRowIdx >= 0 && curRowIdx + 1 < allowedRows.length) {
-                dropAdjustedVid = vid;
-                state.dropAdjustments = (state.dropAdjustments || 0) + 1;
-                window.__ttQualityController.select(vid, allowedRows[curRowIdx + 1].id);
-              } else {
-                dropAdjustedVid = vid;
+              // Catalogue rows expose blocked/itag, not allowed/selected.
+              // Use the actual decoder's video itag; a pending menu selection
+              // must not be mistaken for the representation being rendered.
+              var activeItag = st && String(st.codecs || '').match(/\((\d+)\)/);
+              var currentRow = activeItag && qRows.find(function (r) { return r && r.itag === Number(activeItag[1]); });
+              if (currentRow) {
+                var lowerRows = qRows.filter(function (r) {
+                  return r && !r.blocked && r.height > 0 && r.height < currentRow.height && r.fps <= currentRow.fps;
+                }).sort(function (a, b) {
+                  return b.height - a.height || Number(b.codec === currentRow.codec) - Number(a.codec === currentRow.codec) ||
+                    Number(b.hdr === currentRow.hdr) - Number(a.hdr === currentRow.hdr) || b.fps - a.fps;
+                });
+                if (lowerRows.length && window.__ttQualityController.select(vid, lowerRows[0].id)) {
+                  dropAdjustedVid = vid;
+                  state.dropAdjustments = (state.dropAdjustments || 0) + 1;
+                }
               }
             }
           } else {
@@ -743,6 +797,31 @@ exp_stage1 = r"""
 
     var lc = state.lastLatencyClass || 'NORMAL';
     var sd = state.lastSegDur || 5;
+    if (liveCfg.profile === 'balanced') {
+      var policy = window.TTLivePolicy;
+      if (!policy) { restoreBaseRate(v, 'balanced-policy-unavailable'); return; }
+      var decision = policy.balancedDecision({
+        ageMs: Date.now() - lastVideoSwitchAt, latencyClass: lc,
+        latency: ll, latencyTrusted: latencyTrusted, buffer: bh,
+        currentTime: v.currentTime, bufferStart: bufStart, bufferEnd: bufEnd,
+        atHead: isHead && !manualDvrHold, aligned: balancedAligned,
+        resume: pendingResumeCatchup && liveCfg.autoCatchupOnResume,
+        resumeAgeMs: Date.now() - resumeRequestedAt, sinceSeekMs: Date.now() - lastSeekJumpAt
+      });
+      if (Date.now() - lastVideoSwitchAt > 30000) balancedAligned = true;
+      if (pendingResumeCatchup && Date.now() - resumeRequestedAt > 20000) pendingResumeCatchup = false;
+      restoreBaseRate(v, decision.reason);
+      if (decision.action === 'align') {
+        // Consume the request before seeking: native seek events may be synchronous.
+        balancedAligned = true;
+        pendingResumeCatchup = false;
+        lastSeekJumpAt = Date.now();
+        dropCheckAt = 0; dropHighStreak = 0;
+        try { v.currentTime = decision.targetTime; state.jumps = (state.jumps || 0) + 1; }
+        catch (_) { state.lastReason = 'balanced-seek-failed'; }
+      }
+      return;
+    }
     var isBalanced = liveCfg.profile === 'balanced';
     var safeBh = isBalanced ? 3.8 : 3.0;
     var entryBh = isBalanced ? 5.0 : 4.2;
@@ -844,6 +923,7 @@ quality_runtime = "\n(function(){if(window.__ttQualityController)return;\n" + qu
 runtime = "\n(function(){if(window.__ttVp9Fallback)return;\n" + po_bundle + "\nwindow.TTWebPo=TTWebPo;\n" + fallback + "\n})();\n"
 with open(out_path, "w", encoding="utf-8", newline="\n") as f:
     policy = (repo_root / "scripts" / "l1" / "src" / "bitrate-policy.js").read_text(encoding="utf-8")
-    f.write(header + "\n" + policy + "\n" + quality_runtime + runtime + code)
+    live_policy = (repo_root / "scripts" / "l1" / "src" / "live-policy.js").read_text(encoding="utf-8")
+    f.write(header + "\n" + policy + "\n" + live_policy + "\n" + quality_runtime + runtime + code)
 
 print("Built clean u.js:", os.path.getsize(out_path))
