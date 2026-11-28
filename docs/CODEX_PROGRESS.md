@@ -1,4 +1,20 @@
-## Publicação autorizada — 2026-11-28
+## Refinamento para estável v2.1.7 — 2026-11-28
+
+Usuário autorizou publicação estável e pediu recuperação de atraso acumulado.
+v2.1.6 ficou candidata HTTPS sem release: naTV teve49/12600≈0,39% de perdas após
+estabilizar,4K60,buffer15,72s/latência19,35s e apenas uma busca inicial. Não acelerou.
+Pausa12s mostrou stats0,00 inválido, motivando ajuste antes de promover estável.
+
+Nova política: atraso>30s sustentado30s pode recuperar com mesma reserva segura,
+cooldown120s, sem aceleração. Dados0 usam progresso relativo de uma medida real
+recente (clock monotônico menos avanço da mídia), validade120s. Sem medida válida
+não força recuperação. Intenção de live atravessa pausa/PiP; DVR manual cancela
+gerenciamento, inclusive na abertura ou logo após busca automática. Busca própria
+é reconhecida por alvo esperado, não por janela que ignoraria entradas do usuário.
+84 testes passaram; revisão independente com regressões DVR corrigidas e limpa.
+Preparar tagv2.1.7/code217 e validarAPK antes de promover main/Latest autorizados.
+
+## Histórico de preparação inicial
 
 Usuário autorizou commit/push da candidata e publicação do APK. Preparar tagv2.1.6, versionName2.1.6/code216, release de teste sem alterar main ou Latest estável. Validação física pendente até confirmar carregamentoHTTPS.
 

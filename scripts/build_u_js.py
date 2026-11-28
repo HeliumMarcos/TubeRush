@@ -179,7 +179,7 @@ exp_stage1 = r"""
   window.__ttExpStage1Loaded = true;
 
   var state = window.__ttExpStage1 = {
-    version: 'live-balanced-v3',
+    version: 'live-balanced-v4',
     patchedResponses: 0,
     liveVideoIds: Object.create(null),
     preconnectHosts: [],
@@ -443,6 +443,13 @@ exp_stage1 = r"""
   var pendingResumeCatchup = false;
   var resumeRequestedAt = 0;
   var balancedAligned = false;
+  var latencyAnchor = null;
+  var excessiveLagSince = 0;
+  var lastKnownHead = false;
+  var pausedWasLive = false;
+  var resumeFromLive = false;
+  var managedLive = false;
+  var ownedSeekTarget = null;
   var dropCheckAt = 0;
   var dropBaseDropped = 0;
   var dropBaseTotal = 0;
@@ -452,11 +459,16 @@ exp_stage1 = r"""
   function requestResumeCatchup() {
     pendingResumeCatchup = true;
     resumeRequestedAt = Date.now();
+    resumeFromLive = lastKnownHead || pausedWasLive;
+  }
+
+  function monotonicMs() {
+    return window.performance && typeof window.performance.now === 'function' ? window.performance.now() : Date.now();
   }
 
   try {
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'visible' && !manualDvrHold && getLiveConfig().autoCatchupOnResume) {
+      if (document.visibilityState === 'visible' && !manualDvrHold && lastKnownHead && getLiveConfig().autoCatchupOnResume) {
         requestResumeCatchup();
       }
     }, true);
@@ -474,6 +486,8 @@ exp_stage1 = r"""
     if (cachedVideo && cachedVideo !== hookedVideo) {
       hookedVideo = cachedVideo;
       pausedAt = 0;
+      pausedWasLive = false;
+      resumeFromLive = false;
       pendingResumeCatchup = false;
       resumeRequestedAt = 0;
       var listenerVideo = hookedVideo;
@@ -504,15 +518,17 @@ exp_stage1 = r"""
         }, true);
         listenCurrent('pause', function () {
           pausedAt = Date.now();
+          pausedWasLive = lastKnownHead && !manualDvrHold;
         }, true);
         listenCurrent('play', function () {
-          if (pausedAt > 0 && Date.now() - pausedAt >= 8000 && !manualDvrHold && getLiveConfig().autoCatchupOnResume) {
-            requestResumeCatchup();
+          if (pausedAt > 0 && Date.now() - pausedAt >= 8000) {
+            if (pausedWasLive && !manualDvrHold && getLiveConfig().autoCatchupOnResume) requestResumeCatchup();
+            else if (!getLiveConfig().autoCatchupOnResume) { manualDvrHold = true; managedLive = false; }
           }
           pausedAt = 0;
         }, true);
         listenCurrent('leavepictureinpicture', function () {
-          if (!manualDvrHold && getLiveConfig().autoCatchupOnResume) {
+          if (!manualDvrHold && lastKnownHead && getLiveConfig().autoCatchupOnResume) {
             requestResumeCatchup();
           }
         }, true);
@@ -530,8 +546,14 @@ exp_stage1 = r"""
           dropCheckAt = 0;
           dropHighStreak = 0;
           var vct = hookedVideo.currentTime || 0;
-          if (Date.now() - lastVideoSwitchAt > 3500 && hookedVideo.readyState >= 2 && lastTimeUpdateTime > 0 && lastTimeUpdateTime - vct > 12) {
+          var ownSeek = ownedSeekTarget !== null && Math.abs(vct - ownedSeekTarget) <= 1 && Date.now() - lastSeekJumpAt <= 5000;
+          ownedSeekTarget = null;
+          if (manualDvrHold && vct - lastTimeUpdateTime > 2 && Date.now() - lastSeekJumpAt > 1000) manualDvrHold = false;
+          if (!ownSeek && hookedVideo.readyState >= 2 && lastTimeUpdateTime > 0 && lastTimeUpdateTime - vct > 2) {
             manualDvrHold = true;
+            managedLive = false;
+            pendingResumeCatchup = false;
+            excessiveLagSince = 0;
           }
           lastTimeUpdateTime = vct;
         }, true);
@@ -560,6 +582,13 @@ exp_stage1 = r"""
     pendingResumeCatchup = false;
     resumeRequestedAt = 0;
     pausedAt = 0;
+    pausedWasLive = false;
+    resumeFromLive = false;
+    lastKnownHead = false;
+    managedLive = false;
+    ownedSeekTarget = null;
+    latencyAnchor = null;
+    excessiveLagSince = 0;
     lastSeekJumpAt = 0;
     lastMediaSeekAt = 0;
     dropAdjustedVid = null;
@@ -612,12 +641,14 @@ exp_stage1 = r"""
 
     var pState = typeof p.getPlayerState === 'function' ? p.getPlayerState() : (v.paused ? 2 : 1);
     if (pState === 3) {
+      excessiveLagSince = 0;
       lastRebufferAt = Date.now();
       if (weChangedRate) state.rebufferBackoffs++;
       restoreBaseRate(v, 'buffering');
       return;
     }
     if (pState !== 1) {
+      excessiveLagSince = 0;
       if (weChangedRate) restoreBaseRate(v, 'not-playing');
       return;
     }
@@ -657,15 +688,17 @@ exp_stage1 = r"""
     var bufEnd = NaN, bufStart = NaN;
     var ll = st ? parseNumeric(st.live_latency_secs || st.live_latency_seconds || st.live_latency || st.liveLatency, st.live_latency_samples) : NaN;
     var latencyTrusted = isFinite(ll) && ll > 0;
+    var latencySource = latencyTrusted ? 'stats' : 'none';
     var bh = st ? parseNumeric(st.buffer_health_seconds || st.buffer_health_secs || st.buffer_health || st.bufferHealth, st.buffer_health_samples) : NaN;
-    if (!isFinite(ll) || !isFinite(bh)) {
+    if (!isFinite(ll) || ll <= 0 || !isFinite(bh)) {
       try {
         if (typeof p.getDebugText === 'function') {
           var dbgMetrics = safeParseJson(p.getDebugText(true));
           if (dbgMetrics) {
-            if (!isFinite(ll)) {
+            if (!isFinite(ll) || ll <= 0) {
               ll = parseNumeric(dbgMetrics.rawlivelatency || dbgMetrics.livelatency || dbgMetrics.live_latency);
               latencyTrusted = isFinite(ll) && ll > 0;
+              if (latencyTrusted) latencySource = 'debug';
             }
             if (!isFinite(bh)) bh = parseNumeric(dbgMetrics.vbu || dbgMetrics.bufferhealth || dbgMetrics.buffer_health);
           }
@@ -684,6 +717,16 @@ exp_stage1 = r"""
           }
         }
       } catch (_) {}
+    }
+    if (latencyTrusted && isFinite(bh) && ll < bh) latencyTrusted = false;
+    if (latencyTrusted) {
+      latencyAnchor = {wallMs:monotonicMs(),mediaTime:v.currentTime,latency:ll};
+    } else if (liveCfg.profile === 'balanced' && window.TTLivePolicy) {
+      // Relative growth from a recent real measurement, never guessed from buffer.
+      var progressed = window.TTLivePolicy.progressLatency(latencyAnchor,monotonicMs(),v.currentTime);
+      if (progressed !== null && (!isFinite(bh) || progressed >= bh)) {
+        ll = progressed; latencyTrusted = true; latencySource = 'measured-progress';
+      }
     }
     if (!isFinite(ll) && v.seekable && v.seekable.length) {
       try {
@@ -704,6 +747,10 @@ exp_stage1 = r"""
     state.lastLl = isFinite(ll) ? Math.round(ll * 100) / 100 : null;
     state.lastBh = isFinite(bh) ? Math.round(bh * 100) / 100 : null;
     state.latencyTrusted = latencyTrusted;
+    state.latencySource = latencyTrusted ? latencySource : 'untrusted';
+    if (liveCfg.profile === 'balanced' && latencyTrusted && ll > 30) {
+      if (!excessiveLagSince) excessiveLagSince = Date.now();
+    } else excessiveLagSince = 0;
 
     // Read fresh metrics before deciding whether the rebuffer cooldown can end.
     if (Date.now() - lastRebufferAt < 8000 &&
@@ -785,7 +832,9 @@ exp_stage1 = r"""
     if (!isFinite(ll) || !isFinite(bh)) return;
 
     var isHead = typeof p.isAtLiveHead === 'function' ? !!p.isAtLiveHead() : true;
-    if (manualDvrHold || (!isHead && ll > 75)) {
+    if (isHead && !manualDvrHold) managedLive = true;
+    lastKnownHead = (isHead || managedLive) && !manualDvrHold;
+    if (manualDvrHold || (!isHead && ll > 75 && !pendingResumeCatchup && !managedLive)) {
       if (ll <= 6.5) {
         manualDvrHold = false;
       } else {
@@ -804,9 +853,10 @@ exp_stage1 = r"""
         ageMs: Date.now() - lastVideoSwitchAt, latencyClass: lc,
         latency: ll, latencyTrusted: latencyTrusted, buffer: bh,
         currentTime: v.currentTime, bufferStart: bufStart, bufferEnd: bufEnd,
-        atHead: isHead && !manualDvrHold, aligned: balancedAligned,
+        atHead: (isHead || managedLive || (pendingResumeCatchup && resumeFromLive)) && !manualDvrHold, aligned: balancedAligned,
         resume: pendingResumeCatchup && liveCfg.autoCatchupOnResume,
-        resumeAgeMs: Date.now() - resumeRequestedAt, sinceSeekMs: Date.now() - lastSeekJumpAt
+        resumeAgeMs: Date.now() - resumeRequestedAt, sinceSeekMs: Date.now() - lastSeekJumpAt,
+        lagDurationMs: excessiveLagSince ? Date.now() - excessiveLagSince : 0
       });
       if (Date.now() - lastVideoSwitchAt > 30000) balancedAligned = true;
       if (pendingResumeCatchup && Date.now() - resumeRequestedAt > 20000) pendingResumeCatchup = false;
@@ -814,11 +864,15 @@ exp_stage1 = r"""
       if (decision.action === 'align') {
         // Consume the request before seeking: native seek events may be synchronous.
         balancedAligned = true;
+        managedLive = true;
         pendingResumeCatchup = false;
+        excessiveLagSince = 0;
         lastSeekJumpAt = Date.now();
+        ownedSeekTarget = decision.targetTime;
+        lastTimeUpdateTime = decision.targetTime;
         dropCheckAt = 0; dropHighStreak = 0;
         try { v.currentTime = decision.targetTime; state.jumps = (state.jumps || 0) + 1; }
-        catch (_) { state.lastReason = 'balanced-seek-failed'; }
+        catch (_) { ownedSeekTarget = null; lastTimeUpdateTime = v.currentTime; state.lastReason = 'balanced-seek-failed'; }
       }
       return;
     }

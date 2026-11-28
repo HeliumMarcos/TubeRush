@@ -115,8 +115,11 @@ test('balanced explicit resume aligns once, respects opt-out and manual DVR',()=
  e.tick();assert.equal(e.seeks.length,1);
  for(const opt of [{config:{liveAutoCatchupOnResume:false}},{dvr:true}]){
   const x=environment({bootstrap:false,loss:0,latency:7,buffer:5,config:opt.config});
-  x.tick();x.advance(40000);x.emit('pause');x.advance(9000);x.emit('play');x.setMetrics(26,23);
-  if(opt.dvr)x.setHead(false);x.tick();assert.deepEqual(x.seeks,[]);
+  x.tick();x.advance(40000);
+  if(opt.dvr){x.setHead(false);x.v.currentTime=80;x.emit('seeking');x.tick();}
+  const before=x.seeks.length;
+  x.emit('pause');x.advance(9000);x.emit('play');x.setMetrics(26,23);
+  x.tick();assert.equal(x.seeks.length,before);
  }
 });
 test('off remains passive, low retains its own ULL opt-in, and existing storage survives',()=>{
@@ -161,4 +164,43 @@ test('late PiP events from a disconnected old video cannot seek a new stream',()
  const e=environment({bootstrap:false,loss:0});e.tick();e.advance(40000);
  const latePip=e.handler('leavepictureinpicture');e.replaceVideo();e.setVideo('other');e.tick();e.advance(40000);
  e.setMetrics(26,23);latePip();e.tick();assert.deepEqual(e.seeks,[]);
+});
+test('pause resumes from prior live head even when native head flag and latency turn invalid',()=>{
+ const e=environment({bootstrap:false,loss:0,latency:19,buffer:15});
+ e.tick();e.advance(40000);e.emit('pause');e.setState(2);e.advance(12000);e.emit('play');e.setState(1);
+ e.setHead(false);e.setMetrics(0,30);e.tick();
+ assert.equal(e.seeks.length,1);assert.equal(e.v.playbackRate,1);
+ assert.equal(e.root.__ttExpStage1.latencySource,'measured-progress');
+});
+test('excessive delay sustained30s can recover once after startup, without accelerating',()=>{
+ const e=environment({bootstrap:false,loss:0,latency:19,buffer:15});
+ e.tick();e.advance(40000);e.setMetrics(40,36);e.tick();e.advance(30000);
+ assert.equal(e.seeks.length,1);assert.equal(e.v.playbackRate,1);
+ assert.equal(e.root.__ttExpStage1.lastReason,'balanced-drift-recovery');
+ e.setMetrics(40,36);e.advance(30000);assert.equal(e.seeks.length,1);
+});
+test('PiP resume remembers live intent when head flag changes on returning',()=>{
+ const e=environment({bootstrap:false,loss:0,latency:19,buffer:15});e.tick();e.advance(40000);
+ e.emit('leavepictureinpicture');e.setHead(false);e.setMetrics(35,30);e.tick();
+ assert.equal(e.seeks.length,1);
+});
+test('a managed live stream remains eligible for drift recovery when native head flag stays false',()=>{
+ const e=environment({bootstrap:false,loss:0,latency:26,buffer:23});e.tick();e.advance(10000);
+ assert.equal(e.seeks.length,1);e.setHead(false);e.setMetrics(40,36);e.advance(150000);e.advance(30000);
+ assert.equal(e.seeks.length,2);
+});
+test('a small manual backward seek disables managed live recovery',()=>{
+ const e=environment({bootstrap:false,loss:0,latency:19,buffer:15});e.tick();e.advance(40000);
+ e.setHead(false);e.v.currentTime=95;e.emit('seeking');e.setMetrics(40,36);e.advance(150000);e.advance(30000);
+ assert.deepEqual(e.seeks,[95]);
+});
+test('manual DVR during startup cannot be overwritten by the startup alignment',()=>{
+ const e=environment({bootstrap:false,loss:0,latency:26,buffer:23});e.tick();e.advance(2000);
+ e.setHead(false);e.v.currentTime=90;e.emit('seeking');e.setMetrics(36,33);e.advance(6000);
+ assert.deepEqual(e.seeks,[90]);
+});
+test('manual DVR immediately after a controller seek disables later drift recovery',()=>{
+ const e=environment({bootstrap:false,loss:0,latency:26,buffer:23});e.tick();e.advance(10000);
+ e.setHead(false);e.v.currentTime=100;e.emit('seeking');e.setMetrics(40,36);e.advance(150000);e.advance(30000);
+ assert.deepEqual(e.seeks,[110,100]);
 });

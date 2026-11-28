@@ -39,6 +39,24 @@ Os valores abaixo são decisões técnicas iniciais, sujeitos à validação fí
 - Atualizar métricas antes do cooldown: buffer antigo não pode prender a
   recuperação indefinidamente. Estado de vídeo/solicitação não vaza para outro.
 
+## Refinamento solicitado antes da publicação estável
+
+O usuário pediu não deixar atraso acumulado crescer indefinidamente e autorizou
+publicação estável. Além da abertura/resume, permitir recuperação somente quando
+latência>30s persistir30s, com intervalo mínimo120s entre buscas e a mesma reserva
+segura de buffer. Não é limite rígido garantido quando rede/telemetria impedem
+recuperação; não provocar underrun para impor um número de atraso.
+
+Pausa real na TV mostrou latência0,00s inválida. Usar última medida real consistente
+mais tempo monotônico decorrido menos avanço da mídia, com validade máxima120s,
+mesmo vídeo e rejeição de valores não finitos/negativos/discontinuidades>300s.
+Isso é medição relativa identificada, não aproximação a partir de bh. Sem âncora
+válida manter reprodução e aguardar dado confiável. Preservar intenção de live
+através de pausa/PiP; seek manual para trás>2s desliga recuperação gerenciada.
+
+v2.1.6 permaneceu tag de candidata não lançada. Publicação final previstav2.1.7
+após testar o refinamento; não retaggear a versão já distribuída pelaCDN.
+
 ## Arquitetura e validação
 
 Política pura pequena em scripts/l1/src/live-policy.js. Controller existente

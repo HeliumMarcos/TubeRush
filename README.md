@@ -23,7 +23,7 @@ Cliente alternativo do YouTube TV para **Android TV / Google TV**, baseado no **
 | **Limites de bitrate** | Valores padrão configurados de **40 Mbps para AV1** e **100 Mbps para VP9/AVC/HEVC**, sujeitos à compatibilidade do hardware |
 | **Fallback** | Estratégias de busca e seleção de representações alternativas quando a qualidade preferida não está disponível |
 | **Áudio** | Seleção de faixas e suporte a Dolby Digital Plus (E-AC-3) e Dolby Digital (AC-3), quando oferecidos pelo conteúdo e suportados pela saída de áudio |
-| **Lives** | Perfis de latência **Equilibrado**, **Baixa Latência** e **Padrão do YouTube**; ajustes adaptativos de buffer e proteção contra perda sustentada de quadros |
+| **Lives** | Perfis de latência **Equilibrado**, **Baixa Latência** e **Padrão do YouTube**; reprodução contínua em 1× no Equilibrado, recuperação controlada de atraso e proteção contra perda sustentada de quadros |
 | **Interface** | Menus e configurações do TubeRush em português brasileiro |
 | **Extras** | Recursos derivados do projeto original, como bloqueio de anúncios, SponsorBlock, DeArrow e controle de velocidade, sujeitos à compatibilidade |
 | **Atualizações** | Integração com os Releases do TubeRush para consultar novas versões |
@@ -40,11 +40,11 @@ O TubeRush busca oferecer controle sobre as faixas disponíveis, incluindo **DD+
 
 ### 🔴 Transmissões ao vivo
 
-O perfil **Equilibrado (Mais estável)** é a preferência padrão a partir da versão `v2.1.4` (mantido na `v2.1.5`). Há também opções de menor latência e de comportamento padrão do YouTube. O controlador procura reduzir atrasos sem comprometer a fluidez, mas a latência real depende da transmissão e da rede.
+O perfil **Equilibrado (Mais estável)** é a preferência padrão a partir da versão `v2.1.4` (mantido na `v2.1.7`). Há também opções de menor latência e de comportamento padrão do YouTube. A partir da v2.1.7, o Equilibrado evita acelerações e buscas periódicas durante reprodução normal. Ele preserva buffer ao aproximar e pode recuperar atraso acima de 30 segundos quando sustentado por 30 segundos, respeitando cooldown de dois minutos e a intenção de assistir em DVR. A latência real depende da transmissão, da rede e de medições confiáveis.
 
 ## ⬇️ Instalação
 
-1. Acesse **[Releases — versão mais recente (`v2.1.5-c7k-l1`)](https://github.com/HeliumMarcos/TubeRush/releases/latest)**.
+1. Acesse **[Releases — versão mais recente (`v2.1.7`)](https://github.com/HeliumMarcos/TubeRush/releases/latest)**.
 2. Baixe o APK `TubeRush-armv7.apk` (arquitetura ARMv7 / `armeabi-v7a`).
 3. Instale o APK pelo gerenciador de arquivos da TV ou via ADB, autorizando a instalação quando necessário.
 4. Abra o **TubeRush** e configure suas preferências.
