@@ -1,4 +1,28 @@
-## Refinamento para estável v2.1.7 — 2026-11-28
+## Publicação estável concluída — 2026-11-28
+
+Usuário autorizou commit/push, APK e promoção estável. PR#1 integrado àmain em
+5527abd542e2189de138343215f280c2b203b0ae. CI da integração46196308331success.
+ReleaseLatest pública e estável: https://github.com/HeliumMarcos/TubeRush/releases/tag/v2.1.7
+AssetTubeRush-armv7.apk,80.781.332bytes,versionName2.1.7/code217.
+SHA256:50499e9112f8fd763b60b2468ed9d2e609791c25262c0855755afe67d9eb3c90.
+DigestGitHub igual ao arquivo local. Certificado igual aoAPK2.1.5; duas refs
+CDN fixadas@v2.1.7 e runtimeCDN igual ao gerado. Tag apontaaec7d8ffc92fc3330a726ec0a3a007026175208c.
+
+APK2.1.7 instalou naTV comSuccess antes da desconexão; tela do atualizador
+mostrou versão atual2.1.7 e release anterior2.1.5 (Latest ainda não promovida
+naquele instante). Isso confirma execução do runtime suficiente para abrir o
+atualizador, não teste físico do refinamento completo. ADB ficouoffline e depois
+indisponível. Validação final de pausa/drift continua pendente e está explícita
+nas notas da release. Não alegar teste de estabilidade prolongada da versão final.
+
+Para retomar: reconectarTV, confirmarAPK/hash e Equilibrado selecionado, testar
+pausa>=8s/drift>30s e DVR sem regressão, acompanhar1x/quadros/buffer. Não reinstalar
+candidata loopback. Artefatos locais úteis e rollback2.1.5 preservados; tentativa
+de limpeza das cópiasQA substituídas foi bloqueada pela revisão automática, logo
+não afirmar exclusão desses arquivos. Intermediário zipalign80.709.698bytes já
+havia sido removido com verificação na etapa anterior.
+
+## Refinamento para estável v2.1.7 — histórico
 
 Usuário autorizou publicação estável e pediu recuperação de atraso acumulado.
 v2.1.6 ficou candidata HTTPS sem release: naTV teve49/12600≈0,39% de perdas após
