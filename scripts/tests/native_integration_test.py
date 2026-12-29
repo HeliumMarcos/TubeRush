@@ -31,6 +31,15 @@ class NativeIntegration(unittest.TestCase):
                 self.assertIn(PACKAGE + ".fileprovider",
                               [x.get(ANDROID + "authorities") for x in app.findall("provider")])
 
+    def test_android_resources_are_declared(self):
+        shell = ROOT / "cobalt/shell/android"
+        build = (shell / "BUILD.gn").read_text()
+        for resource in (shell / "java/res").rglob("*"):
+            if resource.is_file():
+                self.assertIn('"' + resource.relative_to(shell).as_posix() + '"', build)
+                if resource.suffix == ".xml":
+                    ET.parse(resource)
+
     def test_flag_names(self):
         java = (JAVA / "util/JavaSwitches.java").read_text()
         flags = (ROOT / "cobalt/android/androidtv_flags.h").read_text()
