@@ -69,11 +69,10 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
 
     MediaCodecVideoDecoder::StreamConfig stream_config{
         initial_stream_info ? *initial_stream_info : kDefaultVideoStreamInfo,
-        /*drm_system=*/kSbDrmSystemInvalid,
-        kSbPlayerOutputModePunchOut,
-        /*decode_target_graphics_context_provider=*/nullptr,
-        /*surface_view=*/dummy_surface_.obj(),
-        max_video_capabilities};
+        /*drm_system=*/kSbDrmSystemInvalid, kSbPlayerOutputModePunchOut,
+        /*decode_target_graphics_context_provider=*/
+        &fake_graphics_context_provider_,
+        /*surface_view=*/dummy_surface_.obj(), max_video_capabilities};
 
     MediaCodecVideoDecoder::TunnelModeConfig tunnel_config;
     MediaCodecVideoDecoder::PipelineConfig pipeline_config;
@@ -93,7 +92,13 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
     auto sink = decoder_->GetSink();
     ASSERT_NE(sink, nullptr);
     sink->SetRenderCB(
-        [](const VideoRendererSink::DrawFrameCB& draw_frame_cb) {});
+        [this](const VideoRendererSink::DrawFrameCB& draw_frame_cb) {
+          std::lock_guard lock(callback_mutex_);
+          render_count_++;
+          if (on_render_cb_) {
+            on_render_cb_();
+          }
+        });
   }
 
   scoped_refptr<InputBuffer> CreateDummyVideoInputBuffer(
@@ -139,8 +144,16 @@ class MediaCodecVideoDecoderTest : public ::testing::Test {
 
   std::mutex callback_mutex_;
   int need_more_input_count_ = 0;
+  int render_count_ = 0;
+  std::function<void()> on_render_cb_;
   JobQueue job_queue_;
   FakeMediaCodecFactory* fake_factory_ = nullptr;
+  // Punch-out decoders clean up the global video window on destruction, which
+  // requires a provider when the test activity's video surface exists.
+  SbDecodeTargetGraphicsContextProvider fake_graphics_context_provider_{
+      .gles_context_runner = [](SbDecodeTargetGraphicsContextProvider*,
+                                SbDecodeTargetGlesContextRunnerTarget,
+                                void*) {}};
   const jni_zero::ScopedJavaGlobalRef<jstring> dummy_surface_{
       base::android::ConvertUTF8ToJavaString(AttachCurrentThread(),
                                              "dummy_surface")};
@@ -271,10 +284,7 @@ TEST_F(
 }
 
 TEST_F(MediaCodecVideoDecoderTest, BackpressureOnOutputFrame) {
-  CreateDecoder(
-      /*max_video_capabilities=*/"", /*initial_stream_info=*/nullptr,
-      ExperimentalFeatures(
-          {{std::string(kMediaFixNeedMoreInputBackpressure.key()), 1}}));
+  CreateDecoder();
 
   FakeMediaCodec* fake_codec = GetFakeVideoCodec();
   ASSERT_NE(fake_codec, nullptr);
@@ -299,7 +309,7 @@ TEST_F(MediaCodecVideoDecoderTest, BackpressureOnOutputFrame) {
       },
       [](SbPlayerError error, const std::string& msg) {});
 
-  constexpr int kMaxPendingInputs = 128;
+  constexpr int kMaxPendingInputs = 512;
 
   // Write `kMaxPendingInputs + 1` buffers to fill the queue and go beyond.
   // We expect signals for the first `kMaxPendingInputs - 1` writes.
@@ -401,6 +411,45 @@ TEST_F(MediaCodecVideoDecoderTest, FlushSeekSameColorKeepsCodec) {
 
   EXPECT_EQ(fake_factory_->video_codec_create_count(), created);
   EXPECT_FALSE(error_called_);
+}
+
+TEST_F(MediaCodecVideoDecoderTest, EndOfStreamWithoutInput) {
+  CreateDecoder();
+
+  int eos_frame_count = 0;
+  VideoDecoder::Status received_status = VideoDecoder::kNeedMoreInput;
+  bool eos_delivered_before_render = false;
+
+  on_render_cb_ = [&]() {
+    eos_delivered_before_render = (eos_frame_count == 1);
+  };
+
+  decoder_->Initialize(
+      [&](VideoDecoder::Status status, const scoped_refptr<VideoFrame>& frame) {
+        if (frame && frame->is_end_of_stream()) {
+          eos_frame_count++;
+          received_status = status;
+        }
+      },
+      [](SbPlayerError error, const std::string& msg) {});
+
+  decoder_->WriteEndOfStream();
+
+  EXPECT_EQ(eos_frame_count, 1);
+  EXPECT_EQ(received_status, VideoDecoder::kBufferFull);
+  {
+    std::lock_guard lock(callback_mutex_);
+    EXPECT_EQ(render_count_, 1);
+  }
+  EXPECT_TRUE(eos_delivered_before_render);
+
+  // A duplicate WriteEndOfStream() call should be ignored.
+  decoder_->WriteEndOfStream();
+  EXPECT_EQ(eos_frame_count, 1);
+  {
+    std::lock_guard lock(callback_mutex_);
+    EXPECT_EQ(render_count_, 1);
+  }
 }
 
 }  // namespace

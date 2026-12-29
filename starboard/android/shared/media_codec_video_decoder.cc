@@ -110,22 +110,18 @@ const int kNonInitialPrerollFrameCount = 1;
 // rendered, the rest of the playback should play without frame drops. So,
 // tunnel mode prerolling only needs 1 frame.
 const int kTunnelModePrerollFrameCount = 1;
-// The default maximum number of pending inputs allowed in the decoder queue.
-// We set this to 128 frames (approx 2.1 seconds of 60fps video or 4.2 seconds
-// of 30fps video) to provide a buffer safety cushion that helps survive
-// V8 JavaScript main-thread congestion without video starvation.
-constexpr int kDefaultMaxPendingInputsSize = 128;
+// The maximum number of pending inputs allowed in the decoder queue.
+// This value should be large enough to provide a buffer safety cushion that
+// helps survive V8 JavaScript main-thread congestion without video starvation,
+// while not so large that it holds excessive buffers in memory. 512 was
+// determined through experimentation (see b/539672039#comment13).
+constexpr int kMaxPendingInputsSize = 512;
 
 // VideoFrameTracker tracks frames in the entire media pipeline (decoder queue,
 // codec, and renderer). We set its capacity to accommodate the maximum input
-// queue size (`max_pending_inputs_size_`) plus a margin of 100 frames for
-// frames in the codec and renderer.
-constexpr int kVideoFrameTrackerMargin = 100;
-
-// Temporary capacity increase for VideoFrameTracker until the experiment for
-// backpressure fix (kMediaFixNeedMoreInputBackpressure) is completed.
-// TODO: b/539672039 - Remove this once the experiment is completed.
-constexpr int kVideoFrameTrackerCapacityWithoutBackpressureFix = 3'000;
+// queue size (`kMaxPendingInputsSize`) plus a margin of 100 frames for frames
+// in the codec and renderer.
+constexpr int kVideoFrameTrackerCapacity = kMaxPendingInputsSize + 100;
 
 const int kFpsGuesstimateRequiredInputBufferCount = 3;
 
@@ -165,6 +161,33 @@ bool IsFrameSizeExceedingCapabilities(const Size& frame_size,
                                       const Size& max_video_size) {
   return frame_size.width > max_video_size.width ||
          frame_size.height > max_video_size.height;
+}
+
+// Guesstimates the video fps from the timestamps of the first (up to three)
+// |input_buffers|.
+int GuesstimateVideoFps(
+    const std::vector<scoped_refptr<InputBuffer>>& input_buffers) {
+  SB_DCHECK_GT(input_buffers.size(), 0u);
+
+  if (input_buffers.size() == 1) {
+    return 30;
+  }
+  int64_t first_timestamp = input_buffers[0]->timestamp();
+  int64_t second_timestamp = input_buffers[1]->timestamp();
+  if (input_buffers.size() > 2) {
+    second_timestamp =
+        std::min(second_timestamp, input_buffers[2]->timestamp());
+  }
+  int64_t frame_duration = second_timestamp - first_timestamp;
+  if (frame_duration <= 0) {
+    return 30;
+  }
+  // To avoid problems caused by deviation of fps calculation, we use the
+  // nearest multiple of 5 to check codec capability. So, the fps like 61, 62
+  // will be capped to 60, and 24 will be increased to 25.
+  const double kFpsMinDifference = 5;
+  return std::round(1'000'000LL / frame_duration / kFpsMinDifference) *
+         kFpsMinDifference;
 }
 
 }  // namespace
@@ -341,23 +364,17 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
       skip_video_frames_over_60_fps_(
           pipeline_config.experimental_features.GetBool(
               kMediaSkipVideoFramesOver60Fps)),
-      ignore_mediacodec_callbacks_during_flushing_(
-          pipeline_config.experimental_features.GetBool(
-              kMediaIgnoreMediaCodecCallbacksDuringFlushing)),
       ignore_stale_rendered_frames_after_seek_(
           pipeline_config.experimental_features.GetBool(
               kMediaIgnoreStaleRenderedFramesAfterSeek)),
       enable_trivial_optimizations_(
           pipeline_config.experimental_features.GetBool(
               kMediaEnableTrivialOptimizations)),
+      enable_codec_thread_improvements_(
+          pipeline_config.experimental_features.GetBool(
+              kMediaEnableCodecThreadImprovements)),
       enable_ndk_video_(
           pipeline_config.experimental_features.GetBool(kMediaNdkVideo)),
-      fix_need_more_input_backpressure_(
-          pipeline_config.experimental_features.GetBool(
-              kMediaFixNeedMoreInputBackpressure)),
-      max_pending_inputs_size_(pipeline_config.experimental_features
-                                   .Get(kMediaVideoDecoderMaxPendingInputsSize)
-                                   .value_or(kDefaultMaxPendingInputsSize)),
       is_video_frame_tracker_enabled_(android_get_device_api_level() >= 34 ||
                                       tunnel_mode_audio_session_id_),
       media_codec_factory_(std::move(media_codec_factory)),
@@ -394,10 +411,7 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
 
   if (is_video_frame_tracker_enabled_) {
     video_frame_tracker_ = std::make_unique<VideoFrameTracker>(
-        fix_need_more_input_backpressure_
-            ? max_pending_inputs_size_ + kVideoFrameTrackerMargin
-            : kVideoFrameTrackerCapacityWithoutBackpressureFix,
-        ignore_stale_rendered_frames_after_seek_);
+        kVideoFrameTrackerCapacity, ignore_stale_rendered_frames_after_seek_);
   }
 
   if (require_software_codec_) {
@@ -418,7 +432,7 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(
                << GetMediaVideoCodecName(video_codec_)
                << ", with output mode=" << GetPlayerOutputModeName(output_mode_)
                << ", preroll count=" << number_of_preroll_frames_
-               << ", max pending input size=" << max_pending_inputs_size_
+               << ", max pending input size=" << kMaxPendingInputsSize
                << ", max video capabilities=\""
                << stream_config.max_video_capabilities
                << "\", tunnel mode audio session id="
@@ -621,6 +635,15 @@ void MediaCodecVideoDecoder::WriteEndOfStream() {
     // return EOS frame directly.
     first_buffer_timestamp_ = 0;
     decoder_status_cb_(kBufferFull, VideoFrame::CreateEOSFrame());
+    // With no input written, the MediaCodec produces no output, so the output
+    // loop that normally drives Tick()/sink_->Render() never runs.
+    // VideoRendererImpl only fires its ended callback from within Render(), so
+    // tick the sink once here, otherwise the player never reaches
+    // kSbPlayerStateEndOfStream for a stream that receives EOS before any
+    // input.
+    if (sink_) {
+      sink_->Render();
+    }
     return;
   }
 
@@ -786,35 +809,19 @@ Result<void> MediaCodecVideoDecoder::InitializeCodec(
   SB_CHECK(BelongsToCurrentThread());
 
   if (needs_fps_to_initialize_codec_) {
-    SB_DCHECK_GT(pending_input_buffers_.size(), 0u);
-
-    // Guesstimate the video fps.
-    if (pending_input_buffers_.size() == 1) {
-      video_fps_ = 30;
-    } else {
-      int64_t first_timestamp = pending_input_buffers_[0]->timestamp();
-      int64_t second_timestamp = pending_input_buffers_[1]->timestamp();
-      if (pending_input_buffers_.size() > 2) {
-        second_timestamp =
-            std::min(second_timestamp, pending_input_buffers_[2]->timestamp());
-      }
-      int64_t frame_duration = second_timestamp - first_timestamp;
-      if (frame_duration > 0) {
-        // To avoid problems caused by deviation of fps calculation, we use the
-        // nearest multiple of 5 to check codec capability. So, the fps like 61,
-        // 62 will be capped to 60, and 24 will be increased to 25.
-        const double kFpsMinDifference = 5;
-        video_fps_ =
-            std::round(1'000'000LL / (second_timestamp - first_timestamp) /
-                       kFpsMinDifference) *
-            kFpsMinDifference;
-      } else {
-        video_fps_ = 30;
-      }
-    }
+    video_fps_ = GuesstimateVideoFps(pending_input_buffers_);
     SB_DCHECK_GT(video_fps_, 0);
   }
 
+  auto j_output_surface = PrepareOutputSurface();
+  if (!j_output_surface) {
+    return Unexpected(std::move(j_output_surface).error());
+  }
+  return CreateMediaDecoder(video_stream_info, *j_output_surface);
+}
+
+Result<jni_zero::ScopedJavaLocalRef<jobject>>
+MediaCodecVideoDecoder::PrepareOutputSurface() {
   // Setup the output surface object.  If we are in punch-out mode, target
   // the passed in Android video surface.  If we are in decode-to-texture
   // mode, create a surface from a new texture target and use that as the
@@ -840,9 +847,13 @@ Result<void> MediaCodecVideoDecoder::InitializeCodec(
       if (!decode_target_graphics_context_provider_) {
         return Failure("Invalid decode target graphics context provider.");
       }
-      DecodeTarget* decode_target =
-          new DecodeTarget(decode_target_graphics_context_provider_);
-      if (!SbDecodeTargetIsValid(decode_target)) {
+      scoped_refptr<DecodeTarget> decode_target =
+          DecodeTarget::Create(decode_target_graphics_context_provider_);
+      if (!SbDecodeTargetIsValid(decode_target.get())) {
+        // Either the provider is unusable or the GLES context runner could
+        // not run the creation closure (b/565889635). Fail the codec
+        // initialization; the player reports a decode error and the web app
+        // can retry.
         return Failure("Could not acquire a decode target from provider.");
       }
       j_output_surface =
@@ -852,12 +863,12 @@ Result<void> MediaCodecVideoDecoder::InitializeCodec(
           env, decode_target->surface_texture());
 
       std::lock_guard lock(decode_target_mutex_);
-      decode_target_ = decode_target;
-      // We manually call AddRef() here because `decode_target_` is stored as a
-      // raw pointer. This ensures Starboard claims its initial ownership of the
-      // target, preventing it from stealing Chromium's reference and deleting
-      // the texture prematurely during TeardownCodec().
-      decode_target_->AddRef();
+      SB_CHECK(!decode_target_);
+      // Transfer the reference into the raw `decode_target_` pointer. Starboard
+      // keeps this initial ownership so that handing out references to
+      // Chromium (GetCurrentDecodeTarget()) cannot delete the texture
+      // prematurely during TeardownCodec().
+      decode_target.swap(&decode_target_);
     } break;
     case kSbPlayerOutputModeInvalid: {
       SB_NOTREACHED();
@@ -866,7 +877,12 @@ Result<void> MediaCodecVideoDecoder::InitializeCodec(
   if (!j_output_surface) {
     return Failure("Video surface does not exist.");
   }
+  return j_output_surface;
+}
 
+Result<void> MediaCodecVideoDecoder::CreateMediaDecoder(
+    const VideoStreamInfo& video_stream_info,
+    const jni_zero::JavaRef<jobject>& j_output_surface) {
   if (needs_fps_to_initialize_codec_) {
     SB_DCHECK_GT(video_fps_, 0);
   } else {
@@ -894,13 +910,17 @@ Result<void> MediaCodecVideoDecoder::InitializeCodec(
       video_stream_info.codec, video_stream_info.frame_size, max_video_size_,
       video_fps_, j_output_surface, drm_system_,
       color_metadata_ ? &*color_metadata_ : nullptr, require_software_codec_,
+      video_stream_info.color_metadata.bits_per_channel > 8,
       std::bind(&MediaCodecVideoDecoder::OnFrameRendered, this, _1),
       std::bind(&MediaCodecVideoDecoder::OnFirstTunnelFrameReady, this),
       tunnel_mode_audio_session_id_, is_video_frame_tracker_enabled_,
       max_video_input_size_, flush_delay_usec_, use_dual_threads_,
-      skip_video_frames_over_60_fps_,
-      ignore_mediacodec_callbacks_during_flushing_, enable_ndk_video_,
-      enable_trivial_optimizations_);
+      MediaCodecDecoder::VideoExperimentalOptions{
+          .skip_video_frames_over_60_fps = skip_video_frames_over_60_fps_,
+          .enable_ndk_video = enable_ndk_video_,
+          .enable_trivial_optimizations = enable_trivial_optimizations_,
+          .enable_codec_thread_improvements =
+              enable_codec_thread_improvements_});
   if (result) {
     media_decoder_ = std::move(result.value());
     if (error_cb_) {
@@ -987,7 +1007,7 @@ void MediaCodecVideoDecoder::WriteInputBuffersInternal(
 
   media_decoder_->WriteInputBuffers(input_buffers);
   if (media_decoder_->GetNumberOfPendingInputs() <
-      static_cast<size_t>(max_pending_inputs_size_)) {
+      static_cast<size_t>(kMaxPendingInputsSize)) {
     decoder_status_cb_(kNeedMoreInput, NULL);
   } else if (tunnel_mode_audio_session_id_) {
     // In tunnel mode playback when need data is not signaled above, it is
@@ -1038,20 +1058,11 @@ void MediaCodecVideoDecoder::ProcessOutputBuffer(
     }
   }
 
-  if (fix_need_more_input_backpressure_) {
-    bool need_more_input = !is_end_of_stream &&
-                           number_of_pending_inputs < max_pending_inputs_size_;
-    decoder_status_cb_(
-        need_more_input ? kNeedMoreInput : kBufferFull,
-        make_scoped_refptr<VideoFrameImpl>(
-            dequeue_output_result, media_codec_bridge,
-            std::bind(&MediaCodecVideoDecoder::OnVideoFrameRelease, this)));
-    return;
-  }
-
+  bool need_more_input =
+      !is_end_of_stream && number_of_pending_inputs < kMaxPendingInputsSize;
   decoder_status_cb_(
-      is_end_of_stream ? kBufferFull : kNeedMoreInput,
-      new VideoFrameImpl(
+      need_more_input ? kNeedMoreInput : kBufferFull,
+      make_scoped_refptr<VideoFrameImpl>(
           dequeue_output_result, media_codec_bridge,
           std::bind(&MediaCodecVideoDecoder::OnVideoFrameRelease, this)));
 }
@@ -1184,7 +1195,7 @@ void MediaCodecVideoDecoder::OnTunnelModeCheckForNeedMoreInput() {
   }
 
   if (media_decoder_->GetNumberOfPendingInputs() <
-      static_cast<size_t>(max_pending_inputs_size_)) {
+      static_cast<size_t>(kMaxPendingInputsSize)) {
     decoder_status_cb_(kNeedMoreInput, NULL);
     return;
   }

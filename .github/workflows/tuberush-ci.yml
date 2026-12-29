@@ -21,6 +21,13 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Check Android integration and reproducible userscript
+        run: |
+          python3 -m pip install Jinja2==3.1.6
+          python3 scripts/tests/native_integration_test.py
+          python3 scripts/build_u_js.py --variant main --output "$RUNNER_TEMP/u.js"
+          cmp u.js "$RUNNER_TEMP/u.js"
+
       - name: Verify u.js syntax
         run: node --check u.js
 

@@ -141,8 +141,17 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   void OnFrameAvailable() override;
 
  private:
-  // Attempt to initialize the codec.
+  // Attempt to initialize the codec: estimates the fps if needed, prepares the
+  // output surface and creates the media decoder.
   Result<void> InitializeCodec(const VideoStreamInfo& video_stream_info);
+  // Sets up the surface the codec renders to: the Android video surface in
+  // punch-out mode, or a new decode target in decode-to-texture mode.
+  Result<jni_zero::ScopedJavaLocalRef<jobject>> PrepareOutputSurface();
+  // Creates the media decoder for |video_stream_info| rendering to
+  // |j_output_surface|.
+  Result<void> CreateMediaDecoder(
+      const VideoStreamInfo& video_stream_info,
+      const jni_zero::JavaRef<jobject>& j_output_surface);
   void TeardownCodec();
 
   void WriteInputBuffersInternal(const InputBuffers& input_buffers);
@@ -213,14 +222,10 @@ class MediaCodecVideoDecoder : public VideoDecoder,
   // mode.
   const bool skip_video_frames_over_60_fps_;
 
-  // Enable the workaround to ignore stale/dirty MediaCodec callback messages
-  // queued on the main thread during a flush.
-  const bool ignore_mediacodec_callbacks_during_flushing_;
   const bool ignore_stale_rendered_frames_after_seek_;
   const bool enable_trivial_optimizations_;
+  const bool enable_codec_thread_improvements_;
   const bool enable_ndk_video_;
-  const bool fix_need_more_input_backpressure_;
-  const int max_pending_inputs_size_;
 
   // On some platforms tunnel mode is only supported in the secure pipeline.  So
   // we create a dummy drm system to force the video playing in secure pipeline

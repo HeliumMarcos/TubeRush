@@ -1,0 +1,563 @@
+diff --git a/third_party/blink/renderer/bindings/generated_in_modules.gni b/third_party/blink/renderer/bindings/generated_in_modules.gni
+index af75d90da94f5691339a9d077c6bf6cffb622986..babca07a5873f77d9b8976638fd3e65e81380762 100644
+--- a/third_party/blink/renderer/bindings/generated_in_modules.gni
++++ b/third_party/blink/renderer/bindings/generated_in_modules.gni
+@@ -3257,6 +3257,8 @@ if (is_cobalt) {
+     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_h_5_vcc_storage.h",
+     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_h_5_vcc_system.cc",
+     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_h_5_vcc_system.h",
++    "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_h_5_vcc_tizen_tube.cc",
++    "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_h_5_vcc_tizen_tube.h",
+     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_metrics_event.cc",
+     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_metrics_event.h",
+     "$root_gen_dir/third_party/blink/renderer/bindings/modules/v8/v8_text_to_speech_change_event.cc",
+diff --git a/third_party/blink/renderer/bindings/idl_in_modules.gni b/third_party/blink/renderer/bindings/idl_in_modules.gni
+index b5d3bdd8e1cfd5ad64caf327591ca94305ffd3fb..fa25b81487779b36e11f0296d376200286c06d1c 100644
+--- a/third_party/blink/renderer/bindings/idl_in_modules.gni
++++ b/third_party/blink/renderer/bindings/idl_in_modules.gni
+@@ -1314,6 +1314,7 @@ if (is_cobalt) {
+             "//third_party/blink/renderer/modules/cobalt/h5vcc_settings/h_5_vcc_settings.idl",
+             "//third_party/blink/renderer/modules/cobalt/h5vcc_storage/h_5_vcc_storage.idl",
+             "//third_party/blink/renderer/modules/cobalt/h5vcc_system/h_5_vcc_system.idl",
++            "//third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.idl",
+             "//third_party/blink/renderer/modules/cobalt/h5vcc_updater/h_5_vcc_updater.idl",
+             "//third_party/blink/renderer/modules/cobalt/h_5_vcc.idl",
+             "//third_party/blink/renderer/modules/cobalt/window_h_5_vcc.idl",
+diff --git a/third_party/blink/renderer/core/dom/document.cc b/third_party/blink/renderer/core/dom/document.cc
+index c040351240cfa50c1b45ae14c4f10ccdd2c35998..8362d747ba8b37a2062fd391949492487a894c5c 100644
+--- a/third_party/blink/renderer/core/dom/document.cc
++++ b/third_party/blink/renderer/core/dom/document.cc
+@@ -4010,6 +4010,49 @@ void Document::ImplicitClose() {
+ 
+   load_event_progress_ = kLoadEventInProgress;
+ 
++  // Load TubeRush once in the YouTube TV main document.
++  if (IsA<HTMLDocument>(this) && IsInOutermostMainFrame() &&
++      Url().ProtocolIs("https") && Url().Host() == "www.youtube.com" &&
++      Url().GetPath().ToString().StartsWith("/tv")) {
++    Element* script_container = head();
++
++    if (!script_container) {
++      script_container = documentElement();
++    }
++
++    if (script_container) {
++      auto* script = CreateRawElement(html_names::kScriptTag);
++
++      double epoch_time = base::Time::Now().InMillisecondsFSinceUnixEpochIgnoringNull();
++      std::string url =
++        std::string("https://cdn.jsdelivr.net/gh/HeliumMarcos/TubeRush@v2.1.7/u.js?v=")
++        + std::to_string(epoch_time);
++
++      script->setAttribute(html_names::kSrcAttr, AtomicString(url.c_str()));
++
++      script_container->appendChild(script);
++
++      // Request to cdn.jsdelivr.net with HEAD method to see if JSDelivr is reachable.
++      auto* request_script = CreateRawElement(html_names::kScriptTag);
++      // Use a small script to check if the JSDelivr is reachable.
++      std::string check_script = R"(
++      const errMsg = 'JSDelivr is not reachable, TubeRush userscript will not be loaded. This can happen due to network issues (such as your DNS server not resolving cdn.jsdelivr.net) or if your ISP is blocking access to JSDelivr.';
++        fetch('https://cdn.jsdelivr.net/gh/HeliumMarcos/TubeRush@v2.1.7/u.js', { method: 'HEAD' })
++          .then(response => {
++            if (!response.ok) {
++              console.error('JSDelivr is not reachable. Status:', response.status);
++              h5vcc.tizentube.ShowAlertDialog('Error', errMsg);
++            }
++          })
++          .catch(error => {
++            h5vcc.tizentube.ShowAlertDialog('Error', errMsg);
++          });
++      )";
++      request_script->setTextContent(AtomicString(check_script.c_str()));
++      script_container->appendChild(request_script);
++    }
++  }
++
+   // We have to clear the parser, in case someone document.write()s from the
+   // onLoad event handler, as in Radar 3206524.
+   DetachParser();
+diff --git a/third_party/blink/renderer/core/frame/csp/content_security_policy.cc b/third_party/blink/renderer/core/frame/csp/content_security_policy.cc
+index f03c185349d0fec456ba371691f84e2829f82b02..b31141f7db9aadaccb7220831518b90e58bf4b98 100644
+--- a/third_party/blink/renderer/core/frame/csp/content_security_policy.cc
++++ b/third_party/blink/renderer/core/frame/csp/content_security_policy.cc
+@@ -902,6 +902,23 @@ bool ContentSecurityPolicy::AllowFromSource(
+   }
+ 
+   CSPCheckResult result = CSPCheckResult::Allowed();
++
++  // Add an allow list array
++  const Vector<std::string> kAllowList = {
++      "cdn.jsdelivr.net",
++      "api.github.com",
++      "sponsor.ajay.app",
++      "dearrow-thumb.ajay.app",
++      "tizentube.app"
++  };
++
++  if (delegate_ && delegate_->Url().ProtocolIs("https") &&
++      delegate_->Url().Host() == "www.youtube.com" &&
++      delegate_->Url().GetPath().ToString().StartsWith("/tv") && url.ProtocolIs("https") &&
++      kAllowList.Contains(url.Host().Utf8())) {
++    return true;
++  }
++
+   for (const auto& policy : policies_) {
+     if (!CheckHeaderTypeMatches(check_header_type, reporting_disposition,
+                                 policy->header->type)) {
+diff --git a/third_party/blink/renderer/modules/BUILD.gn b/third_party/blink/renderer/modules/BUILD.gn
+index 8d6af0163750976a222ca8ad446df001e395afe7..c6599d50f1f8d1fb1f2010c5a9c53cf3839aeb95 100644
+--- a/third_party/blink/renderer/modules/BUILD.gn
++++ b/third_party/blink/renderer/modules/BUILD.gn
+@@ -212,6 +212,7 @@ component("modules") {
+       "//third_party/blink/renderer/modules/cobalt/h5vcc_settings",
+       "//third_party/blink/renderer/modules/cobalt/h5vcc_storage",
+       "//third_party/blink/renderer/modules/cobalt/h5vcc_system",
++      "//third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube",
+       "//third_party/blink/renderer/modules/cobalt/h5vcc_updater",
+     ]
+ 
+diff --git a/third_party/blink/renderer/modules/cobalt/BUILD.gn b/third_party/blink/renderer/modules/cobalt/BUILD.gn
+index 08da42a2fa5e71c83974f6a3e4602004ab2e3333..8b775f4708f9cc233543052e968448304dad5c41 100644
+--- a/third_party/blink/renderer/modules/cobalt/BUILD.gn
++++ b/third_party/blink/renderer/modules/cobalt/BUILD.gn
+@@ -34,6 +34,7 @@ blink_modules_sources("h_5_vcc") {
+     "//third_party/blink/renderer/modules/cobalt/h5vcc_settings",
+     "//third_party/blink/renderer/modules/cobalt/h5vcc_storage",
+     "//third_party/blink/renderer/modules/cobalt/h5vcc_system",
++    "//third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube",
+     "//third_party/blink/renderer/modules/cobalt/h5vcc_updater",
+ 
+     # //third_party/blink/renderer/modules/cobalt/on_screen_keyboard is not
+diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_settings/h_5_vcc_settings.idl b/third_party/blink/renderer/modules/cobalt/h5vcc_settings/h_5_vcc_settings.idl
+index a190516c071c3b75ca837d2548780b7b2cf163f4..d736f1b2460f6579b58270005fe85789381e26da 100644
+--- a/third_party/blink/renderer/modules/cobalt/h5vcc_settings/h_5_vcc_settings.idl
++++ b/third_party/blink/renderer/modules/cobalt/h5vcc_settings/h_5_vcc_settings.idl
+@@ -1,4 +1,4 @@
+-// Copyright 2025 The Cobalt Authors. All Rights Reserved.
++// Copyright 2026 Reis Can (reisxd). All Rights Reserved.
+ //
+ // Licensed under the Apache License, Version 2.0 (the "License");
+ // you may not use this file except in compliance with the License.
+diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/BUILD.gn b/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/BUILD.gn
+new file mode 100644
+index 0000000000000000000000000000000000000000..41ca8374042fd1ed195df4b0d81fc7af903f7ece
+--- /dev/null
++++ b/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/BUILD.gn
+@@ -0,0 +1,24 @@
++# Copyright 2026 Reis Can (reisxd). All Rights Reserved.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++import("//third_party/blink/renderer/modules/modules.gni")
++
++blink_modules_sources("h5vcc_tizen_tube") {
++  sources = [
++    "h_5_vcc_tizen_tube.cc",
++    "h_5_vcc_tizen_tube.h",
++  ]
++
++  deps = [ "//cobalt/browser/h5vcc_tizentube/public/mojom:mojom_blink", "//starboard/android/shared:starboard_platform" ]
++}
+diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.cc b/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.cc
+new file mode 100644
+index 0000000000000000000000000000000000000000..e8e9558783c55f769a3894941abb4943ce9f5587
+--- /dev/null
++++ b/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.cc
+@@ -0,0 +1,187 @@
++// Copyright 2026 Reis Can (reisxd). All Rights Reserved.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++#include "third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.h"
++
++#include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
++#include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
++#include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
++#include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
++#include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
++#include "third_party/blink/renderer/core/dom/dom_exception.h"
++#include "third_party/blink/renderer/core/execution_context/execution_context.h"
++#include "third_party/blink/renderer/core/frame/local_dom_window.h"
++#include "third_party/blink/renderer/platform/bindings/exception_state.h"
++#include "third_party/blink/renderer/platform/wtf/functional.h"
++#include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
++#if BUILDFLAG(IS_ANDROID)
++#include "base/android/jni_android.h"
++#include "base/android/jni_string.h"
++#include "base/android/scoped_java_ref.h"
++#include "starboard/android/shared/starboard_bridge.h"
++#endif  // BUILDFLAG(IS_ANDROID)
++
++namespace blink {
++
++H5vccTizenTube::H5vccTizenTube(LocalDOMWindow& window)
++    : ExecutionContextLifecycleObserver(window.GetExecutionContext()),
++      service_(window.GetExecutionContext()) {}
++
++void H5vccTizenTube::ContextDestroyed() {
++  service_.reset();
++}
++
++void H5vccTizenTube::OnConnectionError() {
++  service_.reset();
++}
++
++WTF::String H5vccTizenTube::GetVersion(
++    ScriptState* script_state,
++    ExceptionState& exception_state) {
++#if BUILDFLAG(IS_ANDROID)
++  auto* env = base::android::AttachCurrentThread();
++  starboard::StarboardBridge* bridge = starboard::StarboardBridge::GetInstance();
++  std::string version =
++      bridge->GetVersion(env);
++  return String::FromUTF8(version.c_str());
++#else
++  return "";
++#endif // BUILDFLAG(IS_ANDROID)
++}
++
++WTF::String H5vccTizenTube::GetArchitecture(
++    ScriptState* script_state,
++    ExceptionState& exception_state) {
++#if BUILDFLAG(IS_ANDROID)
++  auto* env = base::android::AttachCurrentThread();
++  starboard::StarboardBridge* bridge = starboard::StarboardBridge::GetInstance();
++  std::string architecture =
++      bridge->GetArchitecture(env);
++  return String::FromUTF8(architecture.c_str());
++#else
++  return "Unknown";
++#endif // BUILDFLAG(IS_ANDROID)
++}
++
++bool H5vccTizenTube::InstallAppFromURL(
++    ScriptState* script_state,
++    const String& url,
++    ExceptionState& exception_state) {
++#if BUILDFLAG(IS_ANDROID)
++  auto* env = base::android::AttachCurrentThread();
++  starboard::StarboardBridge* bridge = starboard::StarboardBridge::GetInstance();
++  bridge->InstallAppFromURL(env, url.Utf8().data());
++  return true;
++#else
++  return false;
++#endif // BUILDFLAG(IS_ANDROID)
++}
++
++void H5vccTizenTube::SetFrameRate(float frame_rate) {
++#if BUILDFLAG(IS_ANDROID)
++  auto* env = base::android::AttachCurrentThread();
++  starboard::StarboardBridge* bridge = starboard::StarboardBridge::GetInstance();
++  bridge->SetFrameRate(env, frame_rate);
++#endif // BUILDFLAG(IS_ANDROID)
++}
++
++void H5vccTizenTube::EnterPIP() {
++  #if BUILDFLAG(IS_ANDROID)
++    auto * env = base::android::AttachCurrentThread();
++    starboard::StarboardBridge* bridge = starboard::StarboardBridge::GetInstance();
++    bridge->EnterPIP(env);
++  #endif // BUILDFLAG(IS_ANDROID)
++}
++
++bool H5vccTizenTube::EnsureReceiverIsBound() {
++  if (service_.is_bound()) {
++    return true;
++  }
++
++  auto* execution_context = GetExecutionContext();
++  if (!execution_context) {
++    return false;
++  }
++
++  auto task_runner = execution_context->GetTaskRunner(TaskType::kMiscPlatformAPI);
++  execution_context->GetBrowserInterfaceBroker().GetInterface(
++      service_.BindNewPipeAndPassReceiver(task_runner));
++  service_.set_disconnect_handler(WTF::BindOnce(
++      &H5vccTizenTube::OnConnectionError, WrapWeakPersistent(this)));
++  return service_.is_bound();
++}
++
++bool H5vccTizenTube::SetUserAgent(
++    ScriptState* script_state,
++    const WTF::String& user_agent,
++    ExceptionState& exception_state) {
++  if (user_agent.IsNull() || user_agent.length() == 0) {
++    exception_state.ThrowTypeError("User agent cannot be empty");
++    return false;
++  }
++
++  if (!EnsureReceiverIsBound()) {
++    exception_state.ThrowDOMException(DOMExceptionCode::kNotSupportedError,
++                                      "Unable to connect to h5vcc_tizentube service");
++    return false;
++  }
++
++  service_->SetUserAgent(user_agent.Utf8().data());
++  return true;
++}
++
++bool H5vccTizenTube::HasSystemFeature(
++    ScriptState* script_state,
++    const WTF::String& feature_name,
++    ExceptionState& exception_state) {
++  if (feature_name.IsNull() || feature_name.length() == 0) {
++    exception_state.ThrowTypeError("Feature name cannot be empty");
++    return false;
++  }
++
++  #if BUILDFLAG(IS_ANDROID)
++    auto* env = base::android::AttachCurrentThread();
++    starboard::StarboardBridge* bridge = starboard::StarboardBridge::GetInstance();
++    bool has_feature = bridge->HasSystemFeature(env, feature_name.Utf8().data());
++    return has_feature;
++  #else
++  return false;
++  #endif // BUILDFLAG(IS_ANDROID)
++}
++
++void H5vccTizenTube::ShowAlertDialog(
++    const WTF::String& title,
++    const WTF::String& message) {
++  if (title.IsNull() || title.length() == 0) {
++    return;
++  }
++
++  if (message.IsNull() || message.length() == 0) {
++    return;
++  }
++
++  #if BUILDFLAG(IS_ANDROID)
++    auto* env = base::android::AttachCurrentThread();
++    starboard::StarboardBridge* bridge = starboard::StarboardBridge::GetInstance();
++    bridge->ShowAlertDialog(env, title.Utf8().data(), message.Utf8().data());
++  #endif // BUILDFLAG(IS_ANDROID)
++}
++
++void H5vccTizenTube::Trace(Visitor* visitor) const {
++  visitor->Trace(service_);
++  ScriptWrappable::Trace(visitor);
++  ExecutionContextLifecycleObserver::Trace(visitor);
++}
++
++}  // namespace blink
+diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.h b/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ded242426229946686618a4d2b34f2cef89c18c4
+--- /dev/null
++++ b/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.h
+@@ -0,0 +1,85 @@
++// Copyright 2026 Reis Can (reisxd). All Rights Reserved.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++#ifndef THIRD_PARTY_BLINK_RENDERER_MODULES_COBALT_H5VCC_TIZENTUBE_H_5_VCC_TIZENTUBE_H_
++#define THIRD_PARTY_BLINK_RENDERER_MODULES_COBALT_H5VCC_TIZENTUBE_H_5_VCC_TIZENTUBE_H_
++
++#include <optional>
++
++#include "cobalt/browser/h5vcc_tizentube/public/mojom/h5vcc_tizentube.mojom-blink.h"
++#include "third_party/blink/renderer/bindings/core/v8/idl_types.h"
++#include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
++#include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
++#include "third_party/blink/renderer/bindings/core/v8/v8_union_long_string.h"
++#include "third_party/blink/renderer/core/execution_context/execution_context_lifecycle_observer.h"
++#include "third_party/blink/renderer/modules/modules_export.h"
++#include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
++#include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
++#include "third_party/blink/renderer/platform/mojo/heap_mojo_remote.h"
++
++namespace blink {
++
++class ExceptionState;
++class LocalDOMWindow;
++class ScriptState;
++
++class MODULES_EXPORT H5vccTizenTube final
++    : public ScriptWrappable,
++      public ExecutionContextLifecycleObserver {
++  DEFINE_WRAPPERTYPEINFO();
++
++ public:
++  explicit H5vccTizenTube(LocalDOMWindow&);
++
++  void ContextDestroyed() override;
++
++  // Web-exposed interface:
++
++  bool InstallAppFromURL(
++      ScriptState* script_state, const WTF::String& url,
++      ExceptionState& exception_state);
++
++  WTF::String GetVersion(ScriptState* script_state,
++                                      ExceptionState& exception_state);
++
++  WTF::String GetArchitecture(ScriptState* script_state,
++                             ExceptionState& exception_state);
++
++  void SetFrameRate(float frame_rate);
++  void EnterPIP();
++  bool SetUserAgent(ScriptState* script_state,
++                    const WTF::String& user_agent,
++                    ExceptionState& exception_state);
++  bool HasSystemFeature(ScriptState* script_state,
++                        const WTF::String& feature_name,
++                        ExceptionState& exception_state);
++  void ShowAlertDialog(const WTF::String& title,
++                        const WTF::String& message);
++
++  bool EnsureReceiverIsBound();
++
++  HeapMojoRemote<h5vcc_tizentube::mojom::blink::H5vccTizentube> service_;
++
++  void OnConnectionError();
++
++  // Trace method.
++  void Trace(Visitor*) const override;
++
++ private:
++
++};
++
++}  // namespace blink
++
++#endif  // THIRD_PARTY_BLINK_RENDERER_MODULES_COBALT_H5VCC_TIZENTUBE_H_5_VCC_TIZENTUBE_H_
+diff --git a/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.idl b/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.idl
+new file mode 100644
+index 0000000000000000000000000000000000000000..f808dfd2c47daf508fd6bcc99fea80e9691c5e17
+--- /dev/null
++++ b/third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.idl
+@@ -0,0 +1,33 @@
++// Copyright 2026 Reis Can (reisxd). All Rights Reserved.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++[
++    Exposed=Window,
++    SecureContext
++]
++interface H5vccTizenTube {
++  [CallWith=ScriptState, RaisesException]
++  boolean InstallAppFromURL(DOMString url);
++  [CallWith=ScriptState, RaisesException]
++  DOMString GetVersion();
++  [CallWith=ScriptState, RaisesException]
++  DOMString GetArchitecture();
++  void SetFrameRate(float frame_rate);
++  void EnterPIP();
++  [CallWith=ScriptState, RaisesException]
++  boolean SetUserAgent(DOMString user_agent);
++  [CallWith=ScriptState, RaisesException]
++  boolean HasSystemFeature(DOMString feature_name);
++  void ShowAlertDialog(DOMString title, DOMString message);
++};
+diff --git a/third_party/blink/renderer/modules/cobalt/h_5_vcc.cc b/third_party/blink/renderer/modules/cobalt/h_5_vcc.cc
+index 721352d75e8cdd5899bda3e13b8a0facca3e0e45..4e7fa1185abd8331708a6a3e087dd6059de0f84f 100644
+--- a/third_party/blink/renderer/modules/cobalt/h_5_vcc.cc
++++ b/third_party/blink/renderer/modules/cobalt/h_5_vcc.cc
+@@ -25,6 +25,7 @@
+ #include "third_party/blink/renderer/modules/cobalt/h5vcc_settings/h_5_vcc_settings.h"
+ #include "third_party/blink/renderer/modules/cobalt/h5vcc_storage/h_5_vcc_storage.h"
+ #include "third_party/blink/renderer/modules/cobalt/h5vcc_system/h_5_vcc_system.h"
++#include "third_party/blink/renderer/modules/cobalt/h5vcc_tizen_tube/h_5_vcc_tizen_tube.h"
+ #include "third_party/blink/renderer/modules/cobalt/h5vcc_updater/h_5_vcc_updater.h"
+ 
+ namespace blink {
+@@ -53,6 +54,7 @@ H5vcc::H5vcc(LocalDOMWindow& window)
+       runtime_(MakeGarbageCollected<H5vccRuntime>(window)),
+       storage_(MakeGarbageCollected<H5vccStorage>(window)),
+       settings_(MakeGarbageCollected<H5vccSettings>(window)),
++      tizentube_(MakeGarbageCollected<H5vccTizenTube>(window)),
+       updater_(MakeGarbageCollected<H5vccUpdater>(window)),
+       native_stability_(MakeGarbageCollected<H5vccNativeStability>(window)) {}
+ 
+@@ -66,6 +68,7 @@ void H5vcc::Trace(Visitor* visitor) const {
+   visitor->Trace(runtime_);
+   visitor->Trace(storage_);
+   visitor->Trace(settings_);
++  visitor->Trace(tizentube_);
+   visitor->Trace(updater_);
+   visitor->Trace(native_stability_);
+   Supplement<LocalDOMWindow>::Trace(visitor);
+diff --git a/third_party/blink/renderer/modules/cobalt/h_5_vcc.h b/third_party/blink/renderer/modules/cobalt/h_5_vcc.h
+index 82bdd158a735d879163730d04f7c8f56c784f53c..0d1c5d9b9745d669372a69a01a5337d1101e45eb 100644
+--- a/third_party/blink/renderer/modules/cobalt/h_5_vcc.h
++++ b/third_party/blink/renderer/modules/cobalt/h_5_vcc.h
+@@ -34,6 +34,7 @@ class H5vccSystem;
+ class H5vccRuntime;
+ class H5vccStorage;
+ class H5vccSettings;
++class H5vccTizenTube;
+ class H5vccUpdater;
+ class H5vccNativeStability;
+ class ScriptState;
+@@ -70,6 +71,8 @@ class MODULES_EXPORT H5vcc final : public ScriptWrappable,
+ 
+   H5vccNativeStability* nativeStability() { return native_stability_; }
+ 
++  H5vccTizenTube* tizentube() { return tizentube_; }
++
+   void Trace(Visitor*) const override;
+ 
+  private:
+@@ -82,6 +85,7 @@ class MODULES_EXPORT H5vcc final : public ScriptWrappable,
+   Member<H5vccRuntime> runtime_;
+   Member<H5vccStorage> storage_;
+   Member<H5vccSettings> settings_;
++  Member<H5vccTizenTube> tizentube_;
+   Member<H5vccUpdater> updater_;
+   Member<H5vccNativeStability> native_stability_;
+ };
+diff --git a/third_party/blink/renderer/modules/cobalt/h_5_vcc.idl b/third_party/blink/renderer/modules/cobalt/h_5_vcc.idl
+index 91d8ac210afabfa0fadb965a2a18242adbff1488..97197c0a3030cbb8be21445f80c6395931f408c2 100644
+--- a/third_party/blink/renderer/modules/cobalt/h_5_vcc.idl
++++ b/third_party/blink/renderer/modules/cobalt/h_5_vcc.idl
+@@ -27,6 +27,7 @@ interface H5vcc {
+     readonly attribute H5vccRuntime runtime;
+     readonly attribute H5vccStorage storage;
+     readonly attribute H5vccSettings settings;
++    readonly attribute H5vccTizenTube tizentube;
+     readonly attribute H5vccUpdater updater;
+     readonly attribute H5vccNativeStability nativeStability;
+     readonly attribute H5vccMemory memory;
