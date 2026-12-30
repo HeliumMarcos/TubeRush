@@ -24,7 +24,7 @@ index b5d3bdd8e1cfd5ad64caf327591ca94305ffd3fb..fa25b81487779b36e11f0296d3762002
              "//third_party/blink/renderer/modules/cobalt/h_5_vcc.idl",
              "//third_party/blink/renderer/modules/cobalt/window_h_5_vcc.idl",
 diff --git a/third_party/blink/renderer/core/dom/document.cc b/third_party/blink/renderer/core/dom/document.cc
-index c040351240cfa50c1b45ae14c4f10ccdd2c35998..8362d747ba8b37a2062fd391949492487a894c5c 100644
+index c040351240cfa50c1b45ae14c4f10ccdd2c35998..8e941c41a203fa9f0781e04c0ae012515385c742 100644
 --- a/third_party/blink/renderer/core/dom/document.cc
 +++ b/third_party/blink/renderer/core/dom/document.cc
 @@ -4010,6 +4010,49 @@ void Document::ImplicitClose() {
@@ -46,7 +46,7 @@ index c040351240cfa50c1b45ae14c4f10ccdd2c35998..8362d747ba8b37a2062fd39194949248
 +
 +      double epoch_time = base::Time::Now().InMillisecondsFSinceUnixEpochIgnoringNull();
 +      std::string url =
-+        std::string("https://cdn.jsdelivr.net/gh/HeliumMarcos/TubeRush@v2.1.7/u.js?v=")
++        std::string("https://cdn.jsdelivr.net/gh/HeliumMarcos/TubeRush@1d06a9b06a66b4d929d49faa66baeb660729e31c/u.js?v=")
 +        + std::to_string(epoch_time);
 +
 +      script->setAttribute(html_names::kSrcAttr, AtomicString(url.c_str()));
@@ -58,7 +58,7 @@ index c040351240cfa50c1b45ae14c4f10ccdd2c35998..8362d747ba8b37a2062fd39194949248
 +      // Use a small script to check if the JSDelivr is reachable.
 +      std::string check_script = R"(
 +      const errMsg = 'JSDelivr is not reachable, TubeRush userscript will not be loaded. This can happen due to network issues (such as your DNS server not resolving cdn.jsdelivr.net) or if your ISP is blocking access to JSDelivr.';
-+        fetch('https://cdn.jsdelivr.net/gh/HeliumMarcos/TubeRush@v2.1.7/u.js', { method: 'HEAD' })
++        fetch('https://cdn.jsdelivr.net/gh/HeliumMarcos/TubeRush@1d06a9b06a66b4d929d49faa66baeb660729e31c/u.js', { method: 'HEAD' })
 +          .then(response => {
 +            if (!response.ok) {
 +              console.error('JSDelivr is not reachable. Status:', response.status);
