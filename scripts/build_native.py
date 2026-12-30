@@ -61,8 +61,19 @@ def overlay(src):
     print(f"TubeRush overlay: {len(updates)} files updated. Blink patch verified.")
 
 
+def verify_branding(archive):
+    resources = ROOT / "cobalt/shell/android/java/res"
+    for density in ("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"):
+        for kind, name in (("mipmap", "ic_app"), ("drawable", "app_banner")):
+            src = resources / f"{kind}-{density}" / f"{name}.png"
+            folder = "drawable" if (kind, density) == ("drawable", "mdpi") else f"{kind}-{density}-v4"
+            if archive.read(f"res/{folder}/{name}") != src.read_bytes():
+                raise SystemExit(f"Incorrect TubeRush artwork: {src}")
+
+
 def verify(apk):
     with zipfile.ZipFile(apk) as archive:
+        verify_branding(archive)
         lib = archive.read("lib/armeabi-v7a/libchrobalt.so")
         if archive.testzip() is not None:
             raise SystemExit("Corrupt APK")

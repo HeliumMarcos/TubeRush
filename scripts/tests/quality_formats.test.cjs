@@ -243,3 +243,21 @@ test('quality menu marks the currently playing track with CHECK and updates imme
  assert.equal(list.items[3].compactLinkRenderer.secondaryIcon.iconType,'CHECK');
  assert.equal(list.selectedIndex,3);
 });
+
+test('UHD HDR DD+ VOD starts on equivalent VP9 tiers without changing manual AV1 or audio',()=>{
+ const hdr={qualityLabel:'HDR',fps:30};
+ const audio={itag:328,mimeType:'audio/mp4; codecs="ec-3"',audioChannels:6};
+ const input=response(av1(701,2160,18000000,hdr),vp9(337,2160,12000000,hdr),
+   av1(700,1440,9000000,hdr),vp9(336,1440,7000000,hdr),av1(699,1080,3000000,hdr),audio);
+ const ids=(config=cfg,supports=()=>true,id)=>allowedFormats(input,config,supports,id).map(f=>f.itag);
+ assert.deepEqual(ids(),[337,336,699,328]);
+ assert.deepEqual(ids(cfg,()=>true,catalogue(input,cfg,()=>true).find(r=>r.itag===700).id),[700,328]);
+ const original=[701,700,699,328];
+ assert.deepEqual(ids({...cfg,preferredVideoCodec:'av01'}),original);
+ assert.deepEqual(ids(cfg,m=>!m.includes('vp09')),original);
+ input.videoDetails.isLiveContent=true;
+ assert.deepEqual(ids(),original);
+ input.videoDetails.isLiveContent=false;
+ audio.audioChannels=2;
+ assert.deepEqual(ids(),original);
+});

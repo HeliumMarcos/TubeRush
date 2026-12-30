@@ -289,6 +289,18 @@
           var tier = r.height + '/' + r.fps;
           if (!winners.has(tier)) winners.set(tier, r);
         });
+        // On the TCL C7K, starting UHD HDR VOD on AV1 can fail before the
+        // first frame. Keep one VP9 ladder for DD+ titles when equivalent
+        // HDR tracks exist, including the lower tiers used during startup.
+        var surround = !live && formats(response).some(function (f) {
+          return /^audio\/.*ec-3/i.test(f.mimeType || '') && Number(f.audioChannels) >= 6;
+        });
+        if (surround && sorted.some(function (r) { return r.codec === 'VP9' && r.hdr && r.height === 2160; })) {
+          sorted.forEach(function (r) {
+            var tier = r.height + '/' + r.fps, best = winners.get(tier);
+            if (r.codec === 'VP9' && r.hdr && best.hdr && best.codec === 'AV1') winners.set(tier, r);
+          });
+        }
         allowed = Array.from(winners.values());
       }
     }
