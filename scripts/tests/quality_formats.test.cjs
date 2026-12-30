@@ -251,6 +251,38 @@ test('quality menu marks the currently playing track with CHECK and updates imme
  assert.equal(list.selectedIndex,3);
 });
 
+function rescueFixture(options={}) {
+ const hdr={qualityLabel:'2160p HDR',fps:30};
+ const input=response(av1(701,2160,18000000,hdr),vp9(337,2160,14000000,{...hdr,fps:options.fps||30}),
+   {itag:328,mimeType:'audio/mp4; codecs="ec-3"',audioChannels:6});
+ const id=input.videoDetails.videoId,env=environment(input),events=[],urls=[];
+ const ctl=require('../quality_formats.js').create(env.root);
+ env.root.location={pathname:'/tv',search:'',hash:'#/watch?v='+id+'&list=abc',reload:()=>urls.push('reload')};
+ env.root.history={replaceState:(state,title,url)=>urls.push(url)};
+ env.player.addEventListener=(event,fn)=>events.push(fn);
+ env.player.removeEventListener=()=>{};
+ env.video.paused=!!options.paused;
+ ctl.apply(input);
+ ctl.select(id,ctl.getRows().find(r=>r.itag===701).id);
+ return {ctl,events,urls,env,id};
+}
+test('failed manual AV1 startup reloads once at the saved position and retains playlist',()=>{
+ const {events,urls,id}=rescueFixture();
+ events[0](2);assert.deepEqual(urls,[]);
+ events[0](5);events[0](5);
+ assert.deepEqual(urls,['/tv#/watch?v='+id+'&list=abc&t=42s','reload']);
+});
+test('AV1 recovery ignores navigation, new selections, paused playback and nonmatching VP9',()=>{
+ for(const action of ['navigate','dispose','auto']){
+   const {events,urls,env,ctl,id}=rescueFixture();
+   if(action==='navigate')env.navigate('hCixBMdgGxI');
+   if(action==='dispose')ctl.dispose();
+   if(action==='auto')ctl.select(id,null);
+   events[0](5);assert.deepEqual(urls,[]);
+ }
+ assert.equal(rescueFixture({paused:true}).events.length,0);
+ assert.equal(rescueFixture({fps:60}).events.length,0);
+});
 test('AV1 UHD accepts the 82.5 Mbps peak, caps at 100 Mbps and checks the average separately',()=>{
  const item=(peak,avg=24105804)=>av1(701,2160,avg,{bitrate:peak,fps:30,qualityLabel:'2160p HDR'});
  const row=f=>catalogue(response(f),{},()=>true)[0];

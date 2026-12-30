@@ -399,6 +399,42 @@
       try { response.streamingData.adaptiveFormats=allowedFormats(raw,config(),supports,selected); }
       catch (_) { if (selected) manual=null; response.streamingData.adaptiveFormats=allowedFormats(raw,config(),supports); }
     }
+    var stopRecovery = function () {};
+    function watchAv1Startup(p, videoId, row, position) {
+      stopRecovery();
+      if (!row || row.codec !== 'AV1' || row.height !== 2160 || !row.hdr ||
+          !p.addEventListener || !p.removeEventListener || !root.location || !root.history) return;
+      var raw = tvEntries.get(videoId);
+      if (!raw || isLiveResponse(raw)) return;
+      // Only retry when a fresh automatic selection will actually use matching VP9.
+      var alternative = allowedFormats(raw, config(), supports).some(function (f) {
+        return codec(f)==='VP9' && Number(f.height)===row.height &&
+          Number(f.fps)===row.fps && policy.isHdrFormat(f);
+      });
+      if (!alternative) return;
+      var active = true, timeout;
+      function stop() {
+        active=false;
+        root.clearTimeout(timeout);
+        p.removeEventListener('onError', onError);
+        stopRecovery=function () {};
+      }
+      function onError(code) {
+        if (!active || disposed || code!==5 || !manual || manual.id!==row.id ||
+            currentId()!==videoId || !root.location.hash.startsWith('#/watch?')) return;
+        var params=new URLSearchParams(root.location.hash.split('?')[1]);
+        if (params.get('v')!==videoId) return;
+        stop();
+        // YouTube keeps its error overlay after loadVideoById. Reload the same
+        // watch route once. Manual selection is in memory and resets on reload.
+        params.set('t',Math.floor(position)+'s');
+        root.history.replaceState(root.history.state,'',root.location.pathname+root.location.search+'#/watch?'+params);
+        root.location.reload();
+      }
+      p.addEventListener('onError',onError);
+      timeout=root.setTimeout(stop,15000);
+      stopRecovery=stop;
+    }
     function select(videoId,id) {
       sync(); if (disposed || currentId()!==videoId) return false;
       var rows=rowsFor(videoId); if (!rows.length) return false;
@@ -417,6 +453,7 @@
       intent={videoId:videoId,time:time,paused:paused,expires:Date.now()+60000};
       var loadArgs={videoId:videoId,startSeconds:time};
       if (row) loadArgs.suggestedQuality=qualityForHeight(row.height);
+      watchAv1Startup(p,videoId,paused ? null : row,time);
       method.call(p,loadArgs);
       if (row) applySelectedQuality();
       return true;
@@ -520,7 +557,7 @@
       if (!installed && root.setTimeout) timer=root.setTimeout(installMenu,500);
     }
     return {getMenuDiagnostics:function(){return Object.assign({},menuDiagnostics);},apply:apply,applySelectedQuality:applySelectedQuality,getRows:getRows,select:select,getSelection:getSelection,getPlaybackIntent:getPlaybackIntent,installMenu:installMenu,dispose:function () {
-      disposed=true; if (timer!=null) root.clearTimeout(timer); entries.clear(); tvEntries.clear(); manual=null; intent=null;
+      disposed=true; stopRecovery(); if (timer!=null) root.clearTimeout(timer); entries.clear(); tvEntries.clear(); manual=null; intent=null;
       wrappers.forEach(function (w) { if (w.instance.resolveCommand===w.patched) w.instance.resolveCommand=w.original; }); wrappers=[];
     }};
   }
