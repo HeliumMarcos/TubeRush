@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const policy=require('../src/bitrate-policy.js');
 const matrix=require('./fixtures/selected-42.json');
 test('defaults are40/100 and explicit existing preferences survive unchanged',()=>{
- assert.deepEqual(policy.resolveConfig({}),{av1Mbps:40,otherMbps:100});
+ assert.deepEqual(policy.resolveConfig({}),{av1Mbps:55,otherMbps:100});
  const saved={maxAv1BitrateMbps:'20',maxOtherBitrateMbps:'150'};
  assert.deepEqual(policy.resolveConfig(saved),{av1Mbps:20,otherMbps:150});assert.equal(saved.maxAv1BitrateMbps,'20');
  assert.equal(policy.resolveConfig({maxAv1BitrateMbps:'unlimited'}).av1Mbps,Infinity);
@@ -15,12 +15,26 @@ test('only identified representative bitrate sources count; peak is diagnostic o
  for(const f of [{bitrate:1000000},{averageBitrate:0,bitrate:1000000},{averageBitrate:NaN},{observedAverageBitrate:18000000},{referenceBitrateMbps:1}])assert.equal(policy.representativeBitrate(f),null);
 });
 test('AV1 average and peak limits are inclusive and never rewrite metadata',()=>{
- const f={mimeType:'video/mp4; codecs="av01"',averageBitrate:40000000,bitrate:100000000};const before=JSON.stringify(f);
+ const f={mimeType:'video/mp4; codecs="av01"',averageBitrate:55000000,bitrate:100000000};const before=JSON.stringify(f);
  assert.equal(policy.assess({...f,bitrate:100000001},{},true).reason,'av1-peak-limit');
  assert.equal(policy.assess(f,{},true).state,'DISCOVERED');assert.equal(JSON.stringify(f),before);
- assert.equal(policy.assess({...f,averageBitrate:40000001},{},true).state,'BLOCKED_CAP');
+ assert.equal(policy.assess({...f,averageBitrate:55000001},{},true).state,'BLOCKED_CAP');
  assert.equal(policy.assess({mimeType:'video/webm; codecs="vp9"',averageBitrate:100000000},{},true).state,'DISCOVERED');
  assert.equal(policy.assess({mimeType:'video/webm; codecs="vp9"',averageBitrate:100000001},{},true).state,'BLOCKED_CAP');
+});
+test('each codec has independent peak and average limits and inherits the old shared average',()=>{
+ const legacy={maxOtherBitrateMbps:'80'};
+ for(const [key,mime] of [['Vp9','vp09'],['Avc','avc1'],['Hevc','hvc1'],['Other','future'],['Av1','av01']]){
+   const f={mimeType:'video/mp4; codecs="'+mime+'"',averageBitrate:50000000,bitrate:120000000};
+   const codec=policy.codecFamily(f.mimeType);
+   assert.deepEqual(policy.codecLimits(legacy,codec),key==='Av1'?{average:55,peak:100}:{average:80,peak:150});
+   const cfg={['max'+key+'BitrateMbps']:'50',['max'+key+'PeakMbps']:'120'};
+   assert.equal(policy.assess(f,cfg,true).state,'DISCOVERED');
+   assert.equal(policy.assess({...f,bitrate:120000001},cfg,true).state,'BLOCKED_CAP');
+   assert.equal(policy.assess({...f,averageBitrate:50000001},cfg,true).state,'BLOCKED_CAP');
+   assert.equal(policy.assess({...f,bitrate:180000000},{...cfg,['max'+key+'PeakMbps']:'unlimited'},true).state,'DISCOVERED');
+ }
+ assert.deepEqual(policy.codecLimits({maxVp9BitrateMbps:'60',maxHevcPeakMbps:'120'},'AVC'),{average:100,peak:150});
 });
 test('unknown rate, unknown capability and unsupported capability never claim READY',()=>{
  assert.equal(policy.assess({bitrate:1},{},true).state,'UNKNOWN');

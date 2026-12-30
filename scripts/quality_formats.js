@@ -56,16 +56,17 @@
       var rate = representative ? representative.bps : 0, fps = positive(f.fps);
       var transfer = f.colorInfo && f.colorInfo.transferCharacteristics || '';
       var hdr = policy.isHdrFormat(f);
-      var limits = policy.resolveConfig(config), max = (c === 'AV1' ? limits.av1Mbps : limits.otherMbps) * 1e6, reason = null;
+      var limits = policy.codecLimits(config,c), max = limits.average * 1e6, reason = null;
       if (f.height > 2160 || positive(f.width) > 3840 || fps > 60) reason = 'hardware-dimensions';
       else if (c === 'Desconhecido') reason = 'codec-unknown';
       else {
         try { if (supports && !supports(normalizeMime(f.mimeType, transfer))) reason = 'hardware-codec'; }
         catch (_) { reason = 'hardware-codec'; }
       }
-      if (!reason && policy.exceedsAv1Peak(f)) { reason = 'av1-peak-limit'; max = 100000000; }
+      if (!reason && positive(f.bitrate) > limits.peak * 1e6) { reason = c === 'AV1' ? 'av1-peak-limit' : 'other-peak-limit'; max = limits.peak * 1e6; }
       if (!reason && !rate) reason = 'bitrate-unknown';
-      if (!reason && rate > max) reason = c === 'AV1' ? 'av1-bitrate-limit' : 'other-bitrate-limit';
+      if (!reason && representative.source !== 'liveBitrate' && rate > max)
+        reason = c === 'AV1' ? 'av1-bitrate-limit' : 'other-bitrate-limit';
       var parts = [f.height + 'p']; if (hdr) parts.push('HDR');
       parts.push(fps ? fps + ' FPS' : 'FPS não informado');
       parts.push(rate ? Number((rate / 1000000).toFixed(2)) + ' Mbps' : 'Bitrate não informado'); parts.push(c);
@@ -140,10 +141,15 @@
     function number(value) { return Number(Number(value).toFixed(2)).toString().replace('.',','); }
     var title=[row.height+'p']; if (row.hdr) title.push('HDR'); if (row.fps) title.push(number(row.fps)+' fps');
     var status='';
-    if (row.reason==='av1-peak-limit') status='Limite de pico '+number(row.limitMbps)+' Mbps';
+    if (row.reason==='av1-peak-limit' || row.reason==='other-peak-limit') status='Limite de pico '+number(row.limitMbps)+' Mbps';
     else if (row.reason==='av1-bitrate-limit' || row.reason==='other-bitrate-limit') status='Limite '+number(row.limitMbps)+' Mbps';
     else if (row.blocked) status='Indisponível';
-    return {title:title.join('\u2002'),subtitle:row.codec+'\u2002'+(row.bitrate ? number(row.bitrateMbps) : '—')+' Mbps',status:status};
+    var rateText=(row.bitrate ? number(row.bitrateMbps) : '—')+' Mbps';
+    if (row.advertisedPeakBps) {
+      var mean=row.bitrate && row.bitrateKind!=='liveBitrate' ? 'Média '+number(row.bitrateMbps)+' · ' : '';
+      rateText=mean+'Pico '+number(row.advertisedPeakBps/1000000)+' Mbps';
+    }
+    return {title:title.join('\u2002'),subtitle:row.codec+'\u2002'+rateText,status:status};
   }
   function create(root) {
     var parse = JSON.parse.bind(JSON), entries = new Map(), tvEntries = new Map(), manual = null, intent = null, wrappers = [], disposed = false, timer = null;

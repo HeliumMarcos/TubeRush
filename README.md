@@ -20,7 +20,7 @@ Cliente alternativo do YouTube TV para **Android TV / Google TV**, baseado no **
 | --- | --- |
 | **Vídeo** | Seleção de representações 2160p, 1440p, 1080p e inferiores, conforme disponibilidade; codecs AV1, VP9 e AVC/H.264; identificação de FPS, HDR e bitrate |
 | **Qualidade** | Menu multi-codec e indicação da representação em reprodução; classificação por qualidade e bitrate efetivo |
-| **Limites de bitrate** | Valores padrão configurados de **40 Mbps de média para AV1** (pico anunciado de até **100 Mbps**) e **100 Mbps para VP9/AVC/HEVC**, sujeitos à compatibilidade do hardware |
+| **Limites de bitrate** | Valores padrão configurados de **55 Mbps de média e 100 Mbps de pico para AV1** e **100 Mbps de média e 150 Mbps de pico para VP9, HEVC, AVC e demais codecs**, com ajustes independentes, sujeitos à compatibilidade do hardware |
 | **Fallback** | Estratégias de busca e seleção de representações alternativas quando a qualidade preferida não está disponível |
 | **Áudio** | Seleção de faixas e suporte a Dolby Digital Plus (E-AC-3) e Dolby Digital (AC-3), quando oferecidos pelo conteúdo e suportados pela saída de áudio |
 | **Lives** | Perfis de latência **Equilibrado**, **Baixa Latência** e **Padrão do YouTube**; reprodução contínua em 1× no Equilibrado, recuperação controlada de atraso e proteção contra perda sustentada de quadros |

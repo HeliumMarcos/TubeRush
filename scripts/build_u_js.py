@@ -1,3 +1,4 @@
+import json
 import os
 import argparse
 from pathlib import Path
@@ -24,7 +25,12 @@ header = """// TubeRush L1 - honest per-format capability and bitrate policy
         return mime.replace(/\\bvp9\\.2\\b/gi, 'vp09.02.51.10.01.09.16.09.00');
     }
     function probeLimit(mime) {
-        return /av01|av1/i.test(mime || '') ? 100000000 : 35000000;
+        var key = /av01|av1/i.test(mime) ? 'Av1' : /vp0?9/i.test(mime) ? 'Vp9' :
+                  /hvc1|hev1/i.test(mime) ? 'Hevc' : /avc1|avc3/i.test(mime) ? 'Avc' : 'Other';
+        var value;
+        try { value = JSON.parse(localStorage.getItem('ytaf-configuration') || '{}')['max'+key+'PeakMbps']; } catch (_) {}
+        if (value === 'unlimited') return Infinity;
+        return (Number(value)>0 ? Number(value) : key==='Av1' ? 100 : 150)*1000000;
     }
     function clampPeakMime(mime) {
         if (typeof mime !== 'string') return mime;
@@ -96,10 +102,37 @@ quality_action_target = 'function ho(e,t){switch(e){'
 assert code.count(quality_action_target) == 1, "custom action dispatcher must match once"
 code = code.replace(quality_action_target, quality_action_target + 'case"TT_QUALITY_SELECT":if(window.__ttQualityController)window.__ttQualityController.select(t.videoId,t.id);break;', 1)
 
-code = code.replace('preferredVideoQuality:"auto"', 'preferredVideoQuality:"2160p",maxAv1BitrateMbps:"40",maxOtherBitrateMbps:"100",liveLatencyProfile:"balanced",liveDropProtection:!0,liveAutoCatchupOnResume:!0', 1)
+code = code.replace('preferredVideoQuality:"auto"', 'preferredVideoQuality:"2160p",maxAv1BitrateMbps:"55",maxOtherBitrateMbps:"100",maxAv1PeakMbps:"100",maxVp9PeakMbps:"150",maxHevcPeakMbps:"150",maxAvcPeakMbps:"150",maxOtherPeakMbps:"150",liveLatencyProfile:"balanced",liveDropProtection:!0,liveAutoCatchupOnResume:!0', 1)
 
 codec_menu_target = 'options:["any","vp9","av01","avc1"].map(e=>({name:"any"===e?ga("settings.options.videoPlayer.options.codecAny"):e.toUpperCase(),key:"preferredVideoCodec",value:e}))}'
-codec_menu_replacement = codec_menu_target + ',{name:"Limite máximo de bitrate (AV1)",icon:"VIDEO_QUALITY",value:null,menuId:"tt-max-av1-bitrate",menuHeader:{title:"Limite máximo de bitrate (AV1)",subtitle:"Define o teto para AV1 (padrão: 40 Mbps)"},options:["20","30","40","60","100","unlimited"].map(e=>({name:"unlimited"===e?"Sem limite":`${e} Mbps`+("40"===e?" (Padrão)":""),key:"maxAv1BitrateMbps",value:e}))},{name:"Limite máximo de bitrate (VP9/AVC/HEVC)",icon:"VIDEO_QUALITY",value:null,menuId:"tt-max-other-bitrate",menuHeader:{title:"Limite máximo de bitrate (VP9/AVC/HEVC)",subtitle:"Define o teto para VP9, H.264/AVC, H.265/HEVC e outros (padrão: 100 Mbps)"},options:["45","60","80","100","120","150","unlimited"].map(e=>({name:"unlimited"===e?"Sem limite":`${e} Mbps`+("100"===e?" (Padrão)":""),key:"maxOtherBitrateMbps",value:e}))},{name:"Modo Ao Vivo (Latência)",icon:"SPEED",value:null,menuId:"tt-live-latency-profile",menuHeader:{title:"Modo Ao Vivo (Latência)",subtitle:"Controla o atraso e o buffer em transmissões ao vivo"},options:[{id:"balanced",label:"Equilibrado (Mais estável)"},{id:"low",label:"Baixa Latência"},{id:"off",label:"Padrão do YouTube (Desligado)"}].map(o=>({name:o.label,key:"liveLatencyProfile",value:o.id}))},{name:"Proteção contra perda de quadros (Lives)",icon:"VIDEO_QUALITY",value:"liveDropProtection"},{name:"Retorno automático ao vivo (PiP/Pause)",icon:"SPEED",value:"liveAutoCatchupOnResume"}'
+# Inherit the previous shared average once, so editing "Demais" later cannot
+# change the other three controls. Existing per-codec settings take priority.
+config_reader = 'function Ma(e){return void 0===za[e]'
+assert config_reader in code
+code = code.replace(config_reader, """;['Vp9','Hevc','Avc'].forEach(function(codec){
+    var key='max'+codec+'BitrateMbps';
+    if (za && za[key]===undefined) za[key]=za.maxOtherBitrateMbps || '100';
+});""" + config_reader, 1)
+
+def bitrate_menus():
+    menus = []
+    for key, label in [('Av1','AV1'), ('Vp9','VP9'), ('Hevc','HEVC'), ('Avc','AVC'), ('Other','Demais codecs')]:
+        for peak in (False, True):
+            kind = 'Peak' if peak else 'Bitrate'
+            title = label + (' · Pico' if peak else ' · Média')
+            default = ('100' if peak else '55') if key == 'Av1' else ('150' if peak else '100')
+            values = ([40,50,60,80,90,100,120,128,150,180,200] if peak else
+                      [20,25,30,35,40,45,50,55,60,75,80,85,100,120,150])
+            options = [{'name':str(n)+' Mbps'+(' (Padrão)' if str(n)==default else ''),
+                        'key':'max'+key+kind+'Mbps','value':str(n)} for n in values]
+            options.append({'name':'Sem limite','key':'max'+key+kind+'Mbps','value':'unlimited'})
+            menus.append({'name':title,'icon':'VIDEO_QUALITY','value':None,
+                          'menuId':'tt-max-'+key.lower()+'-'+kind.lower(),
+                          'menuHeader':{'title':title,'subtitle':'Limite de '+('pico anunciado' if peak else 'bitrate médio')+' para novas reproduções'},
+                          'options':options})
+    return ','.join(json.dumps(m,ensure_ascii=False,separators=(',',':')) for m in menus)
+
+codec_menu_replacement = codec_menu_target + ',' + bitrate_menus() + ',{name:"Modo Ao Vivo (Latência)",icon:"SPEED",value:null,menuId:"tt-live-latency-profile",menuHeader:{title:"Modo Ao Vivo (Latência)",subtitle:"Controla o atraso e o buffer em transmissões ao vivo"},options:[{id:"balanced",label:"Equilibrado (Mais estável)"},{id:"low",label:"Baixa Latência"},{id:"off",label:"Padrão do YouTube (Desligado)"}].map(o=>({name:o.label,key:"liveLatencyProfile",value:o.id}))},{name:"Proteção contra perda de quadros (Lives)",icon:"VIDEO_QUALITY",value:"liveDropProtection"},{name:"Retorno automático ao vivo (PiP/Pause)",icon:"SPEED",value:"liveAutoCatchupOnResume"}'
 assert codec_menu_target in code, "codec_menu_target not found in userScript.js"
 code = code.replace(codec_menu_target, codec_menu_replacement, 1)
 

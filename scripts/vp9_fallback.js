@@ -103,7 +103,7 @@
       af.forEach(function (f) { if (/av01|av1/i.test(f.mimeType || '') && f.height >= 1440) {
         top = Math.max(top, Math.min(2160, f.height));
         var rate = policy.representativeBitrate(f);
-        if (!rate || rate.bps > av1Cap) constrained = true;
+        if (!rate || rate.bps > av1Cap || Number(f.bitrate)>policy.codecLimits(cfg,'AV1').peak*1e6) constrained = true;
       }});
       if (!top || af.some(function (f) { return isVp9(f) && f.height >= top; })) return null;
       if (!constrained && !hasQualityMenu()) return null;
