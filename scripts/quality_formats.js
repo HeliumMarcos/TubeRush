@@ -63,6 +63,7 @@
         try { if (supports && !supports(normalizeMime(f.mimeType, transfer))) reason = 'hardware-codec'; }
         catch (_) { reason = 'hardware-codec'; }
       }
+      if (!reason && policy.exceedsAv1Peak(f)) { reason = 'av1-peak-limit'; max = 100000000; }
       if (!reason && !rate) reason = 'bitrate-unknown';
       if (!reason && rate > max) reason = c === 'AV1' ? 'av1-bitrate-limit' : 'other-bitrate-limit';
       var parts = [f.height + 'p']; if (hdr) parts.push('HDR');
@@ -139,7 +140,8 @@
     function number(value) { return Number(Number(value).toFixed(2)).toString().replace('.',','); }
     var title=[row.height+'p']; if (row.hdr) title.push('HDR'); if (row.fps) title.push(number(row.fps)+' fps');
     var status='';
-    if (row.reason==='av1-bitrate-limit' || row.reason==='other-bitrate-limit') status='Limite '+number(row.limitMbps)+' Mbps';
+    if (row.reason==='av1-peak-limit') status='Limite de pico '+number(row.limitMbps)+' Mbps';
+    else if (row.reason==='av1-bitrate-limit' || row.reason==='other-bitrate-limit') status='Limite '+number(row.limitMbps)+' Mbps';
     else if (row.blocked) status='Indisponível';
     return {title:title.join('\u2002'),subtitle:row.codec+'\u2002'+(row.bitrate ? number(row.bitrateMbps) : '—')+' Mbps',status:status};
   }

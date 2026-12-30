@@ -172,7 +172,14 @@ test('generated capability calls clamp synthetic peak bitrate probes and normali
  assert.equal(calls[1],probe);
  const query={video:{contentType:'video/mp4; codecs="av01"',bitrate:90000000}};
  assert.equal(await root.navigator.mediaCapabilities.decodingInfo(query),result);
- assert.equal(calls[2].video.bitrate,35000000);
+ assert.equal(calls[2].video.bitrate,90000000);
+ for (const n of [82493197,100000000,100000001]) {
+   const prefix='video/mp4; codecs="av01.0.12M.10"; bitrate=';
+   root.MediaSource.isTypeSupported(prefix+n);
+   assert.equal(calls.at(-1),prefix+Math.min(n,100000000));
+   await root.navigator.mediaCapabilities.decodingInfo({video:{...query.video,bitrate:n}});
+   assert.equal(calls.at(-1).video.bitrate,Math.min(n,100000000));
+ }
  assert.match(js,/maxAv1BitrateMbps:"40",maxOtherBitrateMbps:"100"/);assert.doesNotMatch(js,/smooth: true/);
  }finally{for(const f of fs.readdirSync(tmp))fs.unlinkSync(path.join(tmp,f));fs.rmdirSync(tmp)}
 });
@@ -244,6 +251,15 @@ test('quality menu marks the currently playing track with CHECK and updates imme
  assert.equal(list.selectedIndex,3);
 });
 
+test('AV1 UHD accepts the 82.5 Mbps peak, caps at 100 Mbps and checks the average separately',()=>{
+ const item=(peak,avg=24105804)=>av1(701,2160,avg,{bitrate:peak,fps:30,qualityLabel:'2160p HDR'});
+ const row=f=>catalogue(response(f),{},()=>true)[0];
+ assert.equal(row(item(82493197)).blocked,false);
+ assert.equal(row(item(100000000)).blocked,false);
+ assert.equal(row(item(100000001)).reason,'av1-peak-limit');
+ assert.equal(row(item(82493197,40000001)).reason,'av1-bitrate-limit');
+ assert.equal(row(vp9(337,2160,23000000,{bitrate:120000000})).blocked,false);
+});
 test('UHD HDR DD+ VOD starts on equivalent VP9 tiers without changing manual AV1 or audio',()=>{
  const hdr={qualityLabel:'HDR',fps:30};
  const audio={itag:328,mimeType:'audio/mp4; codecs="ec-3"',audioChannels:6};

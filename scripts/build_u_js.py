@@ -17,17 +17,21 @@ header = """// TubeRush L1 - honest per-format capability and bitrate policy
 (function() {
     if (window.__ttL1Patched) return;
     window.__ttL1Patched = true;
-    // Do not hide AV1 globally; clamp synthetic VBR peak probes (35M..250M) and normalize vp9.2 alias.
+    // Preserve AV1 probes through 100 Mbps and the existing VP9 alias handling.
     window.__ttShouldHideAv1 = function() { return false; };
     function normalizeMime(mime) {
         if (typeof mime !== 'string') return mime;
         return mime.replace(/\\bvp9\\.2\\b/gi, 'vp09.02.51.10.01.09.16.09.00');
     }
+    function probeLimit(mime) {
+        return /av01|av1/i.test(mime || '') ? 100000000 : 35000000;
+    }
     function clampPeakMime(mime) {
         if (typeof mime !== 'string') return mime;
+        var limit = probeLimit(mime);
         return normalizeMime(mime).replace(/;\\s*bitrate=(\\d+)/gi, function(match, p1) {
             var n = parseInt(p1, 10);
-            return (n > 35000000 && n <= 250000000) ? '; bitrate=35000000' : match;
+            return (n > limit && n <= 250000000) ? '; bitrate=' + limit : match;
         });
     }
     if (window.MediaSource && typeof MediaSource.isTypeSupported === 'function') {
@@ -67,7 +71,8 @@ header = """// TubeRush L1 - honest per-format capability and bitrate policy
             var q = cfg;
             if (cfg && cfg.video && typeof cfg.video === 'object') {
                 var ct = typeof cfg.video.contentType === 'string' ? clampPeakMime(cfg.video.contentType) : cfg.video.contentType;
-                var br = typeof cfg.video.bitrate === 'number' && cfg.video.bitrate > 35000000 && cfg.video.bitrate <= 250000000 ? 35000000 : cfg.video.bitrate;
+                var limit = probeLimit(ct);
+                var br = typeof cfg.video.bitrate === 'number' && cfg.video.bitrate > limit && cfg.video.bitrate <= 250000000 ? limit : cfg.video.bitrate;
                 if (ct !== cfg.video.contentType || br !== cfg.video.bitrate) {
                     q = Object.assign({}, cfg, {video: Object.assign({}, cfg.video, {contentType: ct, bitrate: br})});
                 }

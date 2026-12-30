@@ -14,8 +14,9 @@ test('only identified representative bitrate sources count; peak is diagnostic o
  assert.deepEqual(policy.representativeBitrate({observedAverageBitrate:18000000,observedBitrateEvidence:{method:'segment-bytes',bytes:22500000,durationSeconds:10}}),{bps:18000000,source:'observed-average'});
  for(const f of [{bitrate:1000000},{averageBitrate:0,bitrate:1000000},{averageBitrate:NaN},{observedAverageBitrate:18000000},{referenceBitrateMbps:1}])assert.equal(policy.representativeBitrate(f),null);
 });
-test('inclusive caps use the representative rate without vetoing or rewriting the peak',()=>{
- const f={mimeType:'video/mp4; codecs="av01"',averageBitrate:40000000,bitrate:900000000};const before=JSON.stringify(f);
+test('AV1 average and peak limits are inclusive and never rewrite metadata',()=>{
+ const f={mimeType:'video/mp4; codecs="av01"',averageBitrate:40000000,bitrate:100000000};const before=JSON.stringify(f);
+ assert.equal(policy.assess({...f,bitrate:100000001},{},true).reason,'av1-peak-limit');
  assert.equal(policy.assess(f,{},true).state,'DISCOVERED');assert.equal(JSON.stringify(f),before);
  assert.equal(policy.assess({...f,averageBitrate:40000001},{},true).state,'BLOCKED_CAP');
  assert.equal(policy.assess({mimeType:'video/webm; codecs="vp9"',averageBitrate:100000000},{},true).state,'DISCOVERED');

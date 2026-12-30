@@ -2,17 +2,21 @@
 (function() {
     if (window.__ttL1Patched) return;
     window.__ttL1Patched = true;
-    // Do not hide AV1 globally; clamp synthetic VBR peak probes (35M..250M) and normalize vp9.2 alias.
+    // Preserve AV1 probes through 100 Mbps and the existing VP9 alias handling.
     window.__ttShouldHideAv1 = function() { return false; };
     function normalizeMime(mime) {
         if (typeof mime !== 'string') return mime;
         return mime.replace(/\bvp9\.2\b/gi, 'vp09.02.51.10.01.09.16.09.00');
     }
+    function probeLimit(mime) {
+        return /av01|av1/i.test(mime || '') ? 100000000 : 35000000;
+    }
     function clampPeakMime(mime) {
         if (typeof mime !== 'string') return mime;
+        var limit = probeLimit(mime);
         return normalizeMime(mime).replace(/;\s*bitrate=(\d+)/gi, function(match, p1) {
             var n = parseInt(p1, 10);
-            return (n > 35000000 && n <= 250000000) ? '; bitrate=35000000' : match;
+            return (n > limit && n <= 250000000) ? '; bitrate=' + limit : match;
         });
     }
     if (window.MediaSource && typeof MediaSource.isTypeSupported === 'function') {
@@ -52,7 +56,8 @@
             var q = cfg;
             if (cfg && cfg.video && typeof cfg.video === 'object') {
                 var ct = typeof cfg.video.contentType === 'string' ? clampPeakMime(cfg.video.contentType) : cfg.video.contentType;
-                var br = typeof cfg.video.bitrate === 'number' && cfg.video.bitrate > 35000000 && cfg.video.bitrate <= 250000000 ? 35000000 : cfg.video.bitrate;
+                var limit = probeLimit(ct);
+                var br = typeof cfg.video.bitrate === 'number' && cfg.video.bitrate > limit && cfg.video.bitrate <= 250000000 ? limit : cfg.video.bitrate;
                 if (ct !== cfg.video.contentType || br !== cfg.video.bitrate) {
                     q = Object.assign({}, cfg, {video: Object.assign({}, cfg.video, {contentType: ct, bitrate: br})});
                 }
@@ -124,10 +129,14 @@
     }
     return null;
   }
+  function exceedsAv1Peak(meta){
+    return codecFamily(meta && meta.mimeType)==='AV1' && Number(meta.bitrate)>100000000;
+  }
   function assess(meta,cfg,supported){
     var limits=resolveConfig(cfg),isAv1=/av01|av1/i.test(meta&&meta.mimeType||''),limitMbps=isAv1?limits.av1Mbps:limits.otherMbps;
     var rate=representativeBitrate(meta),result={state:'DISCOVERED',reason:null,representative:rate,limitMbps:limitMbps};
     if(supported===false){result.state='BLOCKED_CODEC';result.reason='hardware-codec';}
+    else if(exceedsAv1Peak(meta)){result.state='BLOCKED_CAP';result.reason='av1-peak-limit';result.limitMbps=100;}
     else if(!rate){result.state='UNKNOWN';result.reason='bitrate-unknown';}
     else if(rate.bps>limitMbps*1e6){result.state='BLOCKED_CAP';result.reason=isAv1?'av1-bitrate-limit':'other-bitrate-limit';}
     else if(supported!==true){result.state='UNKNOWN';result.reason='capability-unknown';}
@@ -137,7 +146,7 @@
     var rank={AV1:0,av1:0,VP9:1,vp9:1,HEVC:2,hevc:2,AVC:3,avc:3,'H.264':3};
     return rows.filter(function(r){return r.state==='READY';}).slice().sort(function(a,b){return (b.height||0)-(a.height||0)||Number(!!b.hdr)-Number(!!a.hdr)||(rank[a.codec]??9)-(rank[b.codec]??9)||(b.fps||0)-(a.fps||0)||String(a.id||'').localeCompare(String(b.id||''));});
   }
-  return {DEFAULTS:DEFAULTS,CODEC_MULTIPLIERS:CODEC_MULTIPLIERS,resolveConfig:resolveConfig,codecFamily:codecFamily,isHdrFormat:isHdrFormat,representativeBitrate:representativeBitrate,streamBitrate:streamBitrate,effectiveBitrate:effectiveBitrate,compareVisualQuality:compareVisualQuality,assess:assess,rankReady:rankReady};
+  return {DEFAULTS:DEFAULTS,CODEC_MULTIPLIERS:CODEC_MULTIPLIERS,resolveConfig:resolveConfig,codecFamily:codecFamily,isHdrFormat:isHdrFormat,representativeBitrate:representativeBitrate,streamBitrate:streamBitrate,effectiveBitrate:effectiveBitrate,compareVisualQuality:compareVisualQuality,assess:assess,rankReady:rankReady,exceedsAv1Peak:exceedsAv1Peak};
 });
 
 /* Decisions only: no transport mutation, timers, storage or player access. */
@@ -239,6 +248,7 @@
         try { if (supports && !supports(normalizeMime(f.mimeType, transfer))) reason = 'hardware-codec'; }
         catch (_) { reason = 'hardware-codec'; }
       }
+      if (!reason && policy.exceedsAv1Peak(f)) { reason = 'av1-peak-limit'; max = 100000000; }
       if (!reason && !rate) reason = 'bitrate-unknown';
       if (!reason && rate > max) reason = c === 'AV1' ? 'av1-bitrate-limit' : 'other-bitrate-limit';
       var parts = [f.height + 'p']; if (hdr) parts.push('HDR');
@@ -315,7 +325,8 @@
     function number(value) { return Number(Number(value).toFixed(2)).toString().replace('.',','); }
     var title=[row.height+'p']; if (row.hdr) title.push('HDR'); if (row.fps) title.push(number(row.fps)+' fps');
     var status='';
-    if (row.reason==='av1-bitrate-limit' || row.reason==='other-bitrate-limit') status='Limite '+number(row.limitMbps)+' Mbps';
+    if (row.reason==='av1-peak-limit') status='Limite de pico '+number(row.limitMbps)+' Mbps';
+    else if (row.reason==='av1-bitrate-limit' || row.reason==='other-bitrate-limit') status='Limite '+number(row.limitMbps)+' Mbps';
     else if (row.blocked) status='Indisponível';
     return {title:title.join('\u2002'),subtitle:row.codec+'\u2002'+(row.bitrate ? number(row.bitrateMbps) : '—')+' Mbps',status:status};
   }

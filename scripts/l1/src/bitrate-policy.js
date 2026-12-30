@@ -60,10 +60,14 @@
     }
     return null;
   }
+  function exceedsAv1Peak(meta){
+    return codecFamily(meta && meta.mimeType)==='AV1' && Number(meta.bitrate)>100000000;
+  }
   function assess(meta,cfg,supported){
     var limits=resolveConfig(cfg),isAv1=/av01|av1/i.test(meta&&meta.mimeType||''),limitMbps=isAv1?limits.av1Mbps:limits.otherMbps;
     var rate=representativeBitrate(meta),result={state:'DISCOVERED',reason:null,representative:rate,limitMbps:limitMbps};
     if(supported===false){result.state='BLOCKED_CODEC';result.reason='hardware-codec';}
+    else if(exceedsAv1Peak(meta)){result.state='BLOCKED_CAP';result.reason='av1-peak-limit';result.limitMbps=100;}
     else if(!rate){result.state='UNKNOWN';result.reason='bitrate-unknown';}
     else if(rate.bps>limitMbps*1e6){result.state='BLOCKED_CAP';result.reason=isAv1?'av1-bitrate-limit':'other-bitrate-limit';}
     else if(supported!==true){result.state='UNKNOWN';result.reason='capability-unknown';}
@@ -73,5 +77,5 @@
     var rank={AV1:0,av1:0,VP9:1,vp9:1,HEVC:2,hevc:2,AVC:3,avc:3,'H.264':3};
     return rows.filter(function(r){return r.state==='READY';}).slice().sort(function(a,b){return (b.height||0)-(a.height||0)||Number(!!b.hdr)-Number(!!a.hdr)||(rank[a.codec]??9)-(rank[b.codec]??9)||(b.fps||0)-(a.fps||0)||String(a.id||'').localeCompare(String(b.id||''));});
   }
-  return {DEFAULTS:DEFAULTS,CODEC_MULTIPLIERS:CODEC_MULTIPLIERS,resolveConfig:resolveConfig,codecFamily:codecFamily,isHdrFormat:isHdrFormat,representativeBitrate:representativeBitrate,streamBitrate:streamBitrate,effectiveBitrate:effectiveBitrate,compareVisualQuality:compareVisualQuality,assess:assess,rankReady:rankReady};
+  return {DEFAULTS:DEFAULTS,CODEC_MULTIPLIERS:CODEC_MULTIPLIERS,resolveConfig:resolveConfig,codecFamily:codecFamily,isHdrFormat:isHdrFormat,representativeBitrate:representativeBitrate,streamBitrate:streamBitrate,effectiveBitrate:effectiveBitrate,compareVisualQuality:compareVisualQuality,assess:assess,rankReady:rankReady,exceedsAv1Peak:exceedsAv1Peak};
 });
