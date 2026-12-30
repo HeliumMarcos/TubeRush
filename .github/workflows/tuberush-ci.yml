@@ -33,7 +33,7 @@ jobs:
 
       - name: Run TubeRush unit tests
         run: |
-          node --test \
+          node --test scripts/tests/release_version.test.cjs \
             scripts/l1/tests/bitrate-policy.test.cjs \
             scripts/l1/tests/live-policy.test.cjs \
             scripts/tests/quality_formats.test.cjs \

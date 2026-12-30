@@ -127,6 +127,11 @@ tag_target = 'r=n.tag_name.replace("v","")'
 tag_replacement = 'r=n.tag_name.replace(/^v/,"").split("-")[0]'
 assert code.count(tag_target) == 1, "tag_target must match once"
 code = code.replace(tag_target, tag_replacement, 1)
+version_check = (repo_root / "scripts/release_version.js").read_text(encoding="utf-8").strip()
+comparison = "browser_download_url,r!==t"
+assert code.count(comparison) == 1, "updater comparison must match once"
+code = code.replace(comparison, "browser_download_url,(" + version_check + ")(n.tag_name,t)", 1)
+
 
 social_target = 'options:[{name:"GitHub",link:"https://github.com/reisxd/TizenTube"},{name:"YouTube",link:"https://www.youtube.com/@tizenbrew"},{name:"Discord",link:"https://discord.gg/m2P7v8Y2qR"},{name:`Telegram (${ga("settings.options.socialMedia.announcements")})`,link:"https://t.me/tizentubecobaltofficial"},{name:`Telegram (${ga("settings.options.socialMedia.group")})`,link:"https://t.me/tizentubeofficial"},{name:ga("settings.options.socialMedia.website"),link:"https://tizentube.6513006.xyz"},{name:"Buy Me A Coffee",link:"https://www.buymeacoffee.com/reisxd"},{name:ga("settings.options.socialMedia.githubSponsors"),link:"https://github.com/sponsors/reisxd"}]'
 social_replacement = 'options:[{name:"GitHub",link:"https://github.com/HeliumMarcos"},{name:"Telegram",link:"https://t.me/HeliumMarcos"},{name:"Buy Me A Coffee",link:"https://buymeacoffee.com/heliumzyzzy"}]'
