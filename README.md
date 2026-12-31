@@ -55,6 +55,8 @@ O dispositivo de referência é uma TCL C7K com Android 14 e soundbar LG S95TR. 
 
 </details>
 
+[Guia de regressão AV1 4K e áudio 5.1](docs/l1/av1-uhd-regression.md)
+
 ## Desenvolvimento
 
 O [script do cliente](u.js) reúne as personalizações. O código de integração está em [Cobalt](cobalt/) e [Starboard](starboard/). Consulte os [scripts](scripts/), as [notas técnicas](docs/l1/) e o [histórico de testes](https://github.com/HeliumMarcos/TubeRush/actions/workflows/tuberush-ci.yml). Ao propor uma alteração, inclua modelo da TV, versão do Android e do APK, passos para reproduzir e resultados.

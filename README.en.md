@@ -54,6 +54,8 @@ The reference setup is a TCL C7K running Android 14 with an LG S95TR soundbar. A
 
 </details>
 
+[AV1 4K and 5.1 audio regression checklist](docs/l1/av1-uhd-regression.md#english)
+
 ## Development
 
 The [client script](u.js) contains the customizations. Platform integration lives in [Cobalt](cobalt/) and [Starboard](starboard/). See the [scripts](scripts/), [technical notes](docs/l1/) and [test history](https://github.com/HeliumMarcos/TubeRush/actions/workflows/tuberush-ci.yml). When proposing a change, include your TV model, Android and APK versions, reproduction steps and test results.
