@@ -16,6 +16,7 @@ class NativeIntegration(unittest.TestCase):
     def test_android_identity(self):
         build = (ROOT / "cobalt/android/BUILD.gn").read_text()
         self.assertIn("manifest_package=" + PACKAGE, build)
+        self.assertRegex(build, r'if \(build_type == "gold" \|\| [^\n]+\{\s*variables \+= \[ "debuggable=false" \]')
         self.assertGreater(int(re.search(r'version_code = "(\d+)"', build)[1]), 217)
         path = ROOT / "cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2"
         template = Environment(undefined=StrictUndefined).from_string(path.read_text())
