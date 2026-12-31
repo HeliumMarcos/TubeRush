@@ -27,7 +27,7 @@ As três edições incluem os dois players. No Android 7–9, mantenha a [2.2.0 
 |---|---|---|
 | Apps ARM de 32 bits com saída 4K, como a TCL C7K | **[TubeRush-4k-a14-v7.apk](https://github.com/HeliumMarcos/TubeRush/releases/download/v2.3.0/TubeRush-4k-a14-v7.apk)** | Android 14+ |
 | Apps ARM de 32 bits, Full HD ou 4K | **[TubeRush-armv7.apk](https://github.com/HeliumMarcos/TubeRush/releases/download/v2.3.0/TubeRush-armv7.apk)** | Android 10+ |
-| Apps ARM de 64 bits, Full HD ou 4K | **[TubeRush-arm64.apk](https://github.com/HeliumMarcos/TubeRush/releases/download/v2.3.0/TubeRush-arm64.apk)** | Android 10+ |
+| Apps ARM de 64 bits, Full HD ou 4K | ARM64 · em compilação | Android 10+ |
 
 A compatibilidade depende do sistema da TV. Com ADB, confira `adb shell getprop ro.product.cpu.abilist`. Use o APK de 64 bits somente se aparecer `arm64-v8a`. A validação física do ARM64 continua pendente.
 
