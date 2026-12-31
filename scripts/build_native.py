@@ -82,7 +82,7 @@ def verify(apk):
     versions = set(re.findall(rb"27\.lts\.\d+", lib))
     if versions != {b"27.lts.30"}:
         raise SystemExit(f"Unexpected native Cobalt version: {versions}")
-    if b"HeliumMarcos/TubeRush@ec86b5e247376a17e4267aa23c440a1abab5263b/u.js" not in lib:
+    if b"HeliumMarcos/TubeRush@67222c874c48ebf25a3c118a8a546114bcdbddbe/u.js" not in lib:
         raise SystemExit("Missing pinned TubeRush userscript")
     print(hashlib.sha256(apk.read_bytes()).hexdigest(), apk.name)
 
