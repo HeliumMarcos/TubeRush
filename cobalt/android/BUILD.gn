@@ -450,8 +450,8 @@ android_apk("cobalt_apk") {
   if (tuberush_uhd) {
     min_sdk_version = 34
   }
-  version_code = "221"
-  version_name = "2.3.0-alpha.1"
+  version_code = "222"
+  version_name = "2.3.0"
 }
 
 robolectric_binary("cobalt_coat_junit_tests") {

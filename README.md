@@ -8,16 +8,34 @@
   <a href="https://github.com/HeliumMarcos/TubeRush/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/HeliumMarcos/TubeRush?label=stable&amp;color=057ba5"></a>
   <a href="https://github.com/HeliumMarcos/TubeRush/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/HeliumMarcos/TubeRush/total?color=086c7a"></a>
   <a href="https://github.com/HeliumMarcos/TubeRush/actions/workflows/tuberush-ci.yml"><img alt="TubeRush CI" src="https://img.shields.io/github/actions/workflow/status/HeliumMarcos/TubeRush/tuberush-ci.yml?branch=main&amp;label=CI"></a>
-  <a href="https://github.com/HeliumMarcos/TubeRush/releases/latest"><img alt="ARMv7" src="https://img.shields.io/badge/APK-ARMv7-304f88"></a>
+  <a href="https://github.com/HeliumMarcos/TubeRush/releases/latest"><img alt="Stable ARMv7" src="https://img.shields.io/badge/APK-ARMv7-304f88"></a>
   <a href="https://cobalt.dev"><img alt="Cobalt" src="https://img.shields.io/badge/Cobalt-27.LTS.30-584cb3"></a>
   <a href="#player"><img alt="AndroidX Media3" src="https://img.shields.io/badge/Media3-ExoPlayer-18794e"></a>
 </p>
 
-<p align="center"><a href="https://github.com/HeliumMarcos/TubeRush/releases/latest/download/TubeRush-armv7.apk"><b>Baixar APK</b></a> &nbsp; · &nbsp; <a href="#instalacao"><b>Instalação</b></a> &nbsp; · &nbsp; <a href="https://github.com/HeliumMarcos/TubeRush/releases"><b>Versões</b></a> &nbsp; · &nbsp; <a href="https://github.com/HeliumMarcos/TubeRush/actions/workflows/tuberush-ci.yml"><b>Testes</b></a></p>
+<p align="center"><a href="https://github.com/HeliumMarcos/TubeRush/releases/latest"><b>Baixar APKs</b></a> &nbsp; · &nbsp; <a href="#instalacao"><b>Instalação</b></a> &nbsp; · &nbsp; <a href="https://github.com/HeliumMarcos/TubeRush/releases"><b>Versões</b></a> &nbsp; · &nbsp; <a href="https://github.com/HeliumMarcos/TubeRush/actions/workflows/tuberush-ci.yml"><b>Testes</b></a></p>
 
 ## TubeRush para Android TV e Google TV
 
 O TubeRush é um cliente independente do YouTube para usar com o controle remoto. O menu de qualidade mostra resolução, codec, HDR, taxa de quadros e bitrate. Assim você pode comparar duas opções de 2160p sem sair do vídeo.
+
+## Qual APK do TubeRush 2.3.0 escolher?
+
+As três edições incluem os dois players. No Android 7–9, mantenha a [2.2.0 para ARMv7](https://github.com/HeliumMarcos/TubeRush/releases/tag/v2.2.0).
+
+| Se o Android da TV aceita… | Use | Requisito |
+|---|---|---|
+| Apps ARM de 32 bits com saída 4K, como a TCL C7K | **[TubeRush-4k-a14-v7.apk](https://github.com/HeliumMarcos/TubeRush/releases/download/v2.3.0/TubeRush-4k-a14-v7.apk)** | Android 14+ |
+| Apps ARM de 32 bits, Full HD ou 4K | **[TubeRush-armv7.apk](https://github.com/HeliumMarcos/TubeRush/releases/download/v2.3.0/TubeRush-armv7.apk)** | Android 10+ |
+| Apps ARM de 64 bits, Full HD ou 4K | **[TubeRush-arm64.apk](https://github.com/HeliumMarcos/TubeRush/releases/download/v2.3.0/TubeRush-arm64.apk)** | Android 10+ |
+
+A compatibilidade depende do sistema da TV. Com ADB, confira `adb shell getprop ro.product.cpu.abilist`. Use o APK de 64 bits somente se aparecer `arm64-v8a`. A validação física do ARM64 continua pendente.
+
+Na **4K Edition**, a preferência **2160p** prioriza uma faixa 4K compatível desde o primeiro quadro nos vídeos gravados. A interface continua na resolução do Android. Se o vídeo não oferecer 4K ou ultrapassar os limites de bitrate, continuam disponíveis as faixas aceitas. Para permitir variações de resolução conforme a rede, escolha **Automática** no menu de qualidade. A política de lives é independente.
+
+As edições compartilham o mesmo pacote. Instale uma por vez. Atualizações mantêm a edição instalada. Para mudar, abra **Atualizador do TubeRush** e escolha outra edição compatível da mesma versão publicada. Preferências salvas são preservadas. O retorno direto à 2.2.0 pode ser bloqueado pelo Android devido ao código de versão.
+
+### Recursos de reprodução
 
 | Para assistir | O que ajustar |
 |---|---|
@@ -27,11 +45,11 @@ O TubeRush é um cliente independente do YouTube para usar com o controle remoto
 | **Preferências** | Os menus do TubeRush estão em português do Brasil. Há controles de velocidade, bloqueio de anúncios, SponsorBlock, DeArrow e consulta de atualizações. |
 
 <a id="instalacao"></a>
-## Instalação
+## Instalação da versão estável
 
-1. Em [Releases](https://github.com/HeliumMarcos/TubeRush/releases/latest), baixe **TubeRush-armv7.apk**. A TV precisa aceitar aplicativos Android de 32 bits para ARMv7 (`armeabi-v7a`).
+1. Baixe o APK da sua TV na tabela acima. O exemplo de ADB usa a edição ARMv7 genérica. Substitua o nome do arquivo se escolher outra edição.
 2. Transfira o APK para a TV e abra-o pelo gerenciador de arquivos. Se preferir usar o ADB já conectado à TV, execute o comando abaixo na pasta do APK.
-3. Abra o TubeRush. Comece em **Automática** e confira no menu de qualidade qual faixa está em reprodução.
+3. No menu de qualidade, selecione **2160p** para iniciar em 4K na 4K Edition ou **Automática** para adaptar a qualidade à rede.
 
 ```sh
 adb install -r TubeRush-armv7.apk
@@ -41,7 +59,7 @@ O arquivo [SHA256SUMS.txt](https://github.com/HeliumMarcos/TubeRush/releases/lat
 
 ## Qualidade e reprodução ao vivo
 
-O [TubeRush v2.2.0](https://github.com/HeliumMarcos/TubeRush/releases/tag/v2.2.0) usa **Cobalt 27.LTS.30**. Esta versão corrige a seleção de faixas AV1 4K com picos de bitrate que antes podiam impedir a reprodução.
+O [TubeRush v2.3.0](https://github.com/HeliumMarcos/TubeRush/releases/tag/v2.3.0) usa **Cobalt 27.LTS.30**. Esta versão mantém a correção para a seleção de faixas AV1 4K com picos de bitrate que antes podiam impedir a reprodução.
 
 <a id="player"></a>
 ### Como trocar o player
