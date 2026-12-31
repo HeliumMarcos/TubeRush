@@ -308,13 +308,14 @@ test('AV1 UHD accepts the 82.5 Mbps peak, caps at 100 Mbps and checks the averag
  assert.equal(row(item(82493197,55000001)).reason,'av1-bitrate-limit');
  assert.equal(row(vp9(337,2160,23000000,{bitrate:120000000})).blocked,false);
 });
-test('UHD HDR DD+ VOD starts on equivalent VP9 tiers without changing manual AV1 or audio',()=>{
+test('UHD HDR DD+ VOD keeps eligible AV1 in automatic and respects explicit VP9',()=>{
  const hdr={qualityLabel:'HDR',fps:30};
  const audio={itag:328,mimeType:'audio/mp4; codecs="ec-3"',audioChannels:6};
  const input=response(av1(701,2160,18000000,hdr),vp9(337,2160,12000000,hdr),
    av1(700,1440,9000000,hdr),vp9(336,1440,7000000,hdr),av1(699,1080,3000000,hdr),audio);
  const ids=(config=cfg,supports=()=>true,id)=>allowedFormats(input,config,supports,id).map(f=>f.itag);
- assert.deepEqual(ids(),[337,336,699,328]);
+ assert.deepEqual(ids(),[701,700,699,328]);
+ assert.deepEqual(ids({...cfg,preferredVideoCodec:'vp9'}),[337,336,699,328]);
  assert.deepEqual(ids(cfg,()=>true,catalogue(input,cfg,()=>true).find(r=>r.itag===700).id),[700,328]);
  const original=[701,700,699,328];
  assert.deepEqual(ids({...cfg,preferredVideoCodec:'av01'}),original);

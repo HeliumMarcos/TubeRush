@@ -115,18 +115,6 @@
           var tier = r.height + '/' + r.fps;
           if (!winners.has(tier)) winners.set(tier, r);
         });
-        // On the TCL C7K, starting UHD HDR VOD on AV1 can fail before the
-        // first frame. Keep one VP9 ladder for DD+ titles when equivalent
-        // HDR tracks exist, including the lower tiers used during startup.
-        var surround = !live && formats(response).some(function (f) {
-          return /^audio\/.*ec-3/i.test(f.mimeType || '') && Number(f.audioChannels) >= 6;
-        });
-        if (surround && sorted.some(function (r) { return r.codec === 'VP9' && r.hdr && r.height === 2160; })) {
-          sorted.forEach(function (r) {
-            var tier = r.height + '/' + r.fps, best = winners.get(tier);
-            if (r.codec === 'VP9' && r.hdr && best.hdr && best.codec === 'AV1') winners.set(tier, r);
-          });
-        }
         allowed = Array.from(winners.values());
       }
     }
@@ -159,6 +147,12 @@
     function player() { return root.document.getElementById('movie_player') || root.document.querySelector('.html5-video-player'); }
     function currentId() { try { return player().getVideoData().video_id; } catch (_) { return null; } }
     function sync() { var id=currentId(); if(manual && id && manual.videoId!==id)manual=null; if(intent && id && intent.videoId!==id)intent=null; }
+    var retryId=null;
+    try {
+      var retry=parse(root.sessionStorage.getItem('tt-av1-retry'));
+      root.sessionStorage.removeItem('tt-av1-retry');
+      if (retry && retry.expires>Date.now()) retryId=retry.id;
+    } catch (_) {}
     function config() { try { return parse(root.localStorage.getItem('ytaf-configuration') || '{}'); } catch (_) { return {}; } }
     function supports(mime) { return !root.MediaSource || root.MediaSource.isTypeSupported(normalizeMime(mime)); }
     function supplemental(videoId) {
@@ -217,8 +211,11 @@
       response.__ttQualityCatalogueKey=entries.get(id).__ttQualityCatalogueKey;
       while (entries.size > 8) { var key=Array.from(entries.keys()).find(function (k) { return k!==currentId(); }); if (!key) break; entries.delete(key); tvEntries.delete(key); }
       var raw=entries.get(id), sel=manual && manual.videoId===id ? manual : null, selected=resolveSelectedId(raw,sel);
-      try { response.streamingData.adaptiveFormats=allowedFormats(raw,config(),supports,selected); }
+      var cfg=config();
+      if (id===retryId && !sel) cfg=Object.assign({},cfg,{preferredVideoCodec:'vp9'});
+      try { response.streamingData.adaptiveFormats=allowedFormats(raw,cfg,supports,selected); }
       catch (_) { if (selected) manual=null; response.streamingData.adaptiveFormats=allowedFormats(raw,config(),supports); }
+      if (root.__ttVp9Fallback && root.__ttVp9Fallback.noteAv1) root.__ttVp9Fallback.noteAv1(response);
     }
     var stopRecovery = function () {};
     function watchAv1Startup(p, videoId, row, position) {
@@ -228,7 +225,7 @@
       var raw = tvEntries.get(videoId);
       if (!raw || isLiveResponse(raw)) return;
       // Only retry when a fresh automatic selection will actually use matching VP9.
-      var alternative = allowedFormats(raw, config(), supports).some(function (f) {
+      var alternative = allowedFormats(raw, { ...config(), preferredVideoCodec:'vp9' }, supports).some(function (f) {
         return codec(f)==='VP9' && Number(f.height)===row.height &&
           Number(f.fps)===row.fps && policy.isHdrFormat(f);
       });
@@ -246,6 +243,7 @@
         var params=new URLSearchParams(root.location.hash.split('?')[1]);
         if (params.get('v')!==videoId) return;
         stop();
+        try {root.sessionStorage.setItem('tt-av1-retry',stringify({id:videoId,expires:Date.now()+30000}));} catch (_) {}
         // YouTube keeps its error overlay after loadVideoById. Reload the same
         // watch route once. Manual selection is in memory and resets on reload.
         params.set('t',Math.floor(position)+'s');

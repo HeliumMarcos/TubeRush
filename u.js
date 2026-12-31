@@ -309,18 +309,6 @@
           var tier = r.height + '/' + r.fps;
           if (!winners.has(tier)) winners.set(tier, r);
         });
-        // On the TCL C7K, starting UHD HDR VOD on AV1 can fail before the
-        // first frame. Keep one VP9 ladder for DD+ titles when equivalent
-        // HDR tracks exist, including the lower tiers used during startup.
-        var surround = !live && formats(response).some(function (f) {
-          return /^audio\/.*ec-3/i.test(f.mimeType || '') && Number(f.audioChannels) >= 6;
-        });
-        if (surround && sorted.some(function (r) { return r.codec === 'VP9' && r.hdr && r.height === 2160; })) {
-          sorted.forEach(function (r) {
-            var tier = r.height + '/' + r.fps, best = winners.get(tier);
-            if (r.codec === 'VP9' && r.hdr && best.hdr && best.codec === 'AV1') winners.set(tier, r);
-          });
-        }
         allowed = Array.from(winners.values());
       }
     }
@@ -353,6 +341,12 @@
     function player() { return root.document.getElementById('movie_player') || root.document.querySelector('.html5-video-player'); }
     function currentId() { try { return player().getVideoData().video_id; } catch (_) { return null; } }
     function sync() { var id=currentId(); if(manual && id && manual.videoId!==id)manual=null; if(intent && id && intent.videoId!==id)intent=null; }
+    var retryId=null;
+    try {
+      var retry=parse(root.sessionStorage.getItem('tt-av1-retry'));
+      root.sessionStorage.removeItem('tt-av1-retry');
+      if (retry && retry.expires>Date.now()) retryId=retry.id;
+    } catch (_) {}
     function config() { try { return parse(root.localStorage.getItem('ytaf-configuration') || '{}'); } catch (_) { return {}; } }
     function supports(mime) { return !root.MediaSource || root.MediaSource.isTypeSupported(normalizeMime(mime)); }
     function supplemental(videoId) {
@@ -411,8 +405,11 @@
       response.__ttQualityCatalogueKey=entries.get(id).__ttQualityCatalogueKey;
       while (entries.size > 8) { var key=Array.from(entries.keys()).find(function (k) { return k!==currentId(); }); if (!key) break; entries.delete(key); tvEntries.delete(key); }
       var raw=entries.get(id), sel=manual && manual.videoId===id ? manual : null, selected=resolveSelectedId(raw,sel);
-      try { response.streamingData.adaptiveFormats=allowedFormats(raw,config(),supports,selected); }
+      var cfg=config();
+      if (id===retryId && !sel) cfg=Object.assign({},cfg,{preferredVideoCodec:'vp9'});
+      try { response.streamingData.adaptiveFormats=allowedFormats(raw,cfg,supports,selected); }
       catch (_) { if (selected) manual=null; response.streamingData.adaptiveFormats=allowedFormats(raw,config(),supports); }
+      if (root.__ttVp9Fallback && root.__ttVp9Fallback.noteAv1) root.__ttVp9Fallback.noteAv1(response);
     }
     var stopRecovery = function () {};
     function watchAv1Startup(p, videoId, row, position) {
@@ -422,7 +419,7 @@
       var raw = tvEntries.get(videoId);
       if (!raw || isLiveResponse(raw)) return;
       // Only retry when a fresh automatic selection will actually use matching VP9.
-      var alternative = allowedFormats(raw, config(), supports).some(function (f) {
+      var alternative = allowedFormats(raw, { ...config(), preferredVideoCodec:'vp9' }, supports).some(function (f) {
         return codec(f)==='VP9' && Number(f.height)===row.height &&
           Number(f.fps)===row.fps && policy.isHdrFormat(f);
       });
@@ -440,6 +437,7 @@
         var params=new URLSearchParams(root.location.hash.split('?')[1]);
         if (params.get('v')!==videoId) return;
         stop();
+        try {root.sessionStorage.setItem('tt-av1-retry',stringify({id:videoId,expires:Date.now()+30000}));} catch (_) {}
         // YouTube keeps its error overlay after loadVideoById. Reload the same
         // watch route once. Manual selection is in memory and resets on reload.
         params.set('t',Math.floor(position)+'s');
@@ -665,7 +663,71 @@ window.TTWebPo=TTWebPo;
     } catch (_) { return body; }
   }
 
+  // VideoPlaybackAbrRequest.client_abr_state.media_capabilities.video_format_capabilities.
+  // Only replace the fixed-width AV1 max_bitrate_bps value. Leave every other
+  // field byte-for-byte intact, including unrelated codecs and opaque data.
+  function alignAv1Peak(body, peak) {
+    if (!Number.isInteger(peak) || peak<=36700160 || peak>200000000) return body;
+    try {
+      var src=body instanceof ArrayBuffer ? new Uint8Array(body) :
+        ArrayBuffer.isView(body) ? new Uint8Array(body.buffer,body.byteOffset,body.byteLength) : null;
+      if (!src || src.length>1048576) return body;
+      function children(data,n) {
+        return fields(data).filter(function(f){return f.number===n && f.wire===2;})
+          .map(function(f){return data.subarray(f.from,f.end);});
+      }
+      var abr=children(src,1);
+      if (abr.length!==1) return body;
+      var caps=children(abr[0],38);
+      if (caps.length!==1) return body;
+      var copy, replacement=varint(peak);
+      children(caps[0],1).forEach(function(video){
+        var list=fields(video);
+        function value(n) {
+          var x=list.filter(function(f){return f.number===n && f.wire===0;});
+          if (x.length!==1) return;
+          var pos=x[0].start+varint(n*8).length, v=0;
+          for (var i=x[0].end-1;i>=pos;i--) v=v*128+(video[i]&127);
+          return v;
+        }
+        if(value(1)!==8 || value(3)!==2160 || value(4)!==3840 || value(12)!==36700160) return;
+        var cap=list.find(function(f){return f.number===12;});
+        if(cap.end-cap.start!==replacement.length+1)return;
+        if(!copy)copy=new Uint8Array(src);
+        copy.set(replacement,video.byteOffset-src.byteOffset+cap.start+1);
+      });
+      return copy ? copy.buffer : body;
+    } catch (_) {return body;}
+  }
   function create(root) {
+    var peaks=new Map();
+    function noteAv1(response) {
+      try {
+        var d=response.videoDetails,sd=response.streamingData;
+        if(!sd.serverAbrStreamingUrl || !d)return;
+        var id=new root.URL(sd.serverAbrStreamingUrl).searchParams.get('id');
+        if(!id)return;
+        peaks.delete(id);
+        if(d.isLive || d.isLiveContent)return;
+        var limit=policy.codecLimits(config(),'AV1').peak*1e6;
+        var target=sd.adaptiveFormats.find(function(f){
+          return f.width===3840 && f.height===2160 && policy.codecFamily(f.mimeType)==='AV1' &&
+            f.bitrate>36700160 && f.bitrate<=Math.min(limit,200000000);
+        });
+        if(!target)return;
+        peaks.set(id,Math.min(limit,200000000));
+        if(peaks.size>8)peaks.delete(peaks.keys().next().value);
+      } catch (_) {}
+    }
+    function peakFor(url) {
+      if(!peaks.size || disposed)return;
+      try {
+        var u=new root.URL(url);
+        if(u.protocol==='https:' && /\.googlevideo\.com$/.test(u.hostname) &&
+           u.pathname==='/videoplayback' && u.searchParams.get('sabr')==='1')
+          return peaks.get(u.searchParams.get('id'));
+      } catch (_) {}
+    }
     var parse = JSON.parse.bind(JSON), stringify = JSON.stringify.bind(JSON);
     var originalFetch = root.fetch && root.fetch.bind(root), cache = new Map(), transports = new Map(), active = null, disposed = false;
     var controllers = new Set(), minterPromise = null, minterExpiry = 0, signaturePromise = null;
@@ -892,7 +954,10 @@ window.TTWebPo=TTWebPo;
         return true;
       } catch (_) { return false; }
     }
-    function rewrite(url, body) { return matches(url) ? injectPoToken(body, active.entry.token) : body; }
+    function rewrite(url, body) {
+      body=alignAv1Peak(body,peakFor(url));
+      return matches(url) ? injectPoToken(body, active.entry.token) : body;
+    }
     function failed(url) {
       if (!matches(url)) return;
       var id = active.id, entry = active.entry; active = null; entry.status = 'failed'; entry.expires = Date.now() + 60000;
@@ -903,10 +968,11 @@ window.TTWebPo=TTWebPo;
     var patchedFetch;
     if (originalFetch) root.fetch = patchedFetch = async function (input, init) {
       var url = typeof input === 'string' ? input : input && input.url || String(input), options = init;
-      if (matches(url)) {
+      if (matches(url) || peakFor(url)) {
         if (init && init.body) options = Object.assign({}, init, {body: rewrite(url, init.body)});
         else if (input && input.clone && root.Request) {
-          var body = await input.clone().arrayBuffer(); input = new root.Request(input, {body: rewrite(url, body)});
+          var body = await input.clone().arrayBuffer(), updated=rewrite(url,body);
+          if(updated!==body) input = new root.Request(input, {body:updated});
         }
       }
       var r = await originalFetch(input, options);
@@ -923,7 +989,8 @@ window.TTWebPo=TTWebPo;
         return send.call(xhr, rewrite(url, body));
       };
     }
-    return {apply: apply, rewrite: rewrite, getSupplementalResponse: getSupplementalResponse, getDiagnostics: function () { return Object.assign({}, diagnostics); }, dispose: function () {
+    return {apply: apply, noteAv1:noteAv1, rewrite: rewrite, getSupplementalResponse: getSupplementalResponse, getDiagnostics: function () { return Object.assign({}, diagnostics); }, dispose: function () {
+      peaks.clear();
       if (disposed) return;
       disposed = true; active = null; cache.clear(); transports.clear(); controllers.forEach(function (c) { c.abort(); });
       if (root.fetch === patchedFetch) root.fetch = originalFetch;
@@ -932,7 +999,7 @@ window.TTWebPo=TTWebPo;
       if (minterPromise) minterPromise.then(function (m) { return m.dispose(); }).catch(function () {});
     }};
   }
-  return {injectPoToken: injectPoToken, create: create};
+  return {injectPoToken: injectPoToken, alignAv1Peak:alignAv1Peak, create: create};
 });
 
 })();
