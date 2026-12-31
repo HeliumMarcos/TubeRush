@@ -21,6 +21,7 @@
 
 #include "build/build_config.h"
 #include "starboard/android/shared/exoplayer/exoplayer_player_worker_handler.h"
+#include "starboard/android/shared/tuberush_player_mode.h"
 #include "starboard/android/shared/video_max_video_input_size.h"
 #include "starboard/android/shared/video_max_video_resolution.h"
 #include "starboard/android/shared/video_surface_view.h"
@@ -215,6 +216,10 @@ SbPlayer SbPlayerCreate(SbWindow /*window*/,
 #if !BUILDFLAG(IS_STARBOARD)
   bool use_exoplayer = starboard::features::FeatureList::IsEnabled(
       starboard::features::kEnableExoPlayer);
+  const auto mode = starboard::g_tube_rush_player_mode.load();
+  if (mode != starboard::TubeRushPlayerMode::kDefault) {
+    use_exoplayer = mode == starboard::TubeRushPlayerMode::kMedia3;
+  }
 #else
   bool use_exoplayer = false;
 #endif

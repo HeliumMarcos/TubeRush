@@ -26,4 +26,7 @@ source_set("h5vcc_settings") {
     "//content/public/browser",
     "//mojo/public/cpp/bindings",
   ]
+  if (is_android) {
+    deps += [ "//starboard/android/shared:tuberush_player_mode" ]
+  }
 }

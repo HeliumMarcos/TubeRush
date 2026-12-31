@@ -102,7 +102,17 @@ quality_action_target = 'function ho(e,t){switch(e){'
 assert code.count(quality_action_target) == 1, "custom action dispatcher must match once"
 code = code.replace(quality_action_target, quality_action_target + 'case"TT_QUALITY_SELECT":if(window.__ttQualityController)window.__ttQualityController.select(t.videoId,t.id);break;', 1)
 
-code = code.replace('preferredVideoQuality:"auto"', 'preferredVideoQuality:"2160p",maxAv1BitrateMbps:"55",maxOtherBitrateMbps:"100",maxAv1PeakMbps:"100",maxVp9PeakMbps:"150",maxHevcPeakMbps:"150",maxAvcPeakMbps:"150",maxOtherPeakMbps:"150",liveLatencyProfile:"balanced",liveDropProtection:!0,liveAutoCatchupOnResume:!0', 1)
+code = code.replace('preferredVideoQuality:"auto"', 'preferredVideoQuality:"2160p",maxAv1BitrateMbps:"55",maxOtherBitrateMbps:"100",maxAv1PeakMbps:"100",maxVp9PeakMbps:"150",maxHevcPeakMbps:"150",maxAvcPeakMbps:"150",maxOtherPeakMbps:"150",tubeRushPlayer:"standard",liveLatencyProfile:"balanced",liveDropProtection:!0,liveAutoCatchupOnResume:!0', 1)
+
+player_target = '{name:ga("settings.options.videoPlayer.options.patching.title")'
+player_menu = (
+    '{name:"Player de vídeo",icon:"VIDEO_QUALITY",value:null,menuId:"tt-player-mode",'
+    'menuHeader:{title:"Player de vídeo",subtitle:"A troca reabre o vídeo. Lives voltam ao vivo."},'
+    'options:[{name:"Padrão do Cobalt",key:"tubeRushPlayer",value:"standard"},'
+    '{name:"Media3 (ExoPlayer)",key:"tubeRushPlayer",value:"media3"}]}'
+)
+assert player_target in code
+code = code.replace(player_target, player_menu + ',' + player_target, 1)
 
 codec_menu_target = 'options:["any","vp9","av01","avc1"].map(e=>({name:"any"===e?ga("settings.options.videoPlayer.options.codecAny"):e.toUpperCase(),key:"preferredVideoCodec",value:e}))}'
 # Inherit the previous shared average once, so editing "Demais" later cannot
@@ -137,7 +147,7 @@ assert codec_menu_target in code, "codec_menu_target not found in userScript.js"
 code = code.replace(codec_menu_target, codec_menu_replacement, 1)
 
 ia_target = 'function Ia(e,t){console.info("Setting key",e,"to",t),za[e]=t,window.localStorage[Ba]=JSON.stringify(za),Ra.dispatchEvent(new CustomEvent("configChange",{detail:{key:e,value:t}}))}'
-ia_replacement = 'function Ia(e,t){var prevHide=window.__ttShouldHideAv1&&window.__ttShouldHideAv1();console.info("Setting key",e,"to",t),za[e]=t,window.localStorage[Ba]=JSON.stringify(za),Ra.dispatchEvent(new CustomEvent("configChange",{detail:{key:e,value:t}}));if(("maxAv1BitrateMbps"===e||"preferredVideoCodec"===e)&&window.__ttShouldHideAv1&&window.__ttShouldHideAv1()!==prevHide)setTimeout(function(){location.reload()},300)}'
+ia_replacement = 'function Ia(e,t,applied){if(e==="tubeRushPlayer"&&!applied){if(t!==Ma(e))window.TTPlayerMode.change(t,()=>Ia(e,t,true));return;}var prevHide=window.__ttShouldHideAv1&&window.__ttShouldHideAv1();console.info("Setting key",e,"to",t),za[e]=t,window.localStorage[Ba]=JSON.stringify(za),Ra.dispatchEvent(new CustomEvent("configChange",{detail:{key:e,value:t}}));if(("maxAv1BitrateMbps"===e||"preferredVideoCodec"===e)&&window.__ttShouldHideAv1&&window.__ttShouldHideAv1()!==prevHide)setTimeout(function(){location.reload()},300)}'
 assert ia_target in code, "ia_target not found in userScript.js"
 code = code.replace(ia_target, ia_replacement, 1)
 
@@ -1021,6 +1031,7 @@ runtime = "\n(function(){if(window.__ttVp9Fallback)return;\n" + po_bundle + "\nw
 with open(out_path, "w", encoding="utf-8", newline="\n") as f:
     policy = (repo_root / "scripts" / "l1" / "src" / "bitrate-policy.js").read_text(encoding="utf-8")
     live_policy = (repo_root / "scripts" / "l1" / "src" / "live-policy.js").read_text(encoding="utf-8")
-    f.write(header + "\n" + policy + "\n" + live_policy + "\n" + quality_runtime + runtime + code)
+    player = (repo_root / "scripts" / "player_mode.js").read_text(encoding="utf-8")
+    f.write(header + "\n" + player + "\n" + policy + "\n" + live_policy + "\n" + quality_runtime + runtime + code)
 
 print("Built clean u.js:", os.path.getsize(out_path))

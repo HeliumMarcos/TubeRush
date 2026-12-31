@@ -18,6 +18,10 @@
 #include <variant>
 
 #include "cobalt/browser/global_features.h"
+#include "build/build_config.h"
+#if BUILDFLAG(IS_ANDROID)
+#include "starboard/android/shared/tuberush_player_mode.h"
+#endif
 
 namespace h5vcc_settings {
 
@@ -43,6 +47,22 @@ void H5vccSettingsImpl::SetValue(const std::string& name,
     std::move(callback).Run();
     return;
   }
+
+#if BUILDFLAG(IS_ANDROID)
+  if (name == "TubeRush.PlayerMode") {
+    if (origin().Serialize() == "https://www.youtube.com" &&
+        !render_frame_host().GetParent() && value->is_int_value()) {
+      using Mode = starboard::TubeRushPlayerMode;
+      const auto mode = value->get_int_value();
+      if (mode == 0 || mode == 1) {
+        starboard::g_tube_rush_player_mode.store(
+            mode == 1 ? Mode::kMedia3 : Mode::kStandard);
+      }
+    }
+    std::move(callback).Run();
+    return;
+  }
+#endif
 
   auto* global_features = cobalt::GlobalFeatures::GetInstance();
   CHECK(global_features);

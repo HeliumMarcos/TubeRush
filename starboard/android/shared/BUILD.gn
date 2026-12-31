@@ -35,6 +35,10 @@ config("starboard_platform_libs") {
 }
 
 # TODO(cobalt, b/375669373): re-enable API without ApplicationAndroid
+source_set("tuberush_player_mode") {
+  sources = [ "tuberush_player_mode.h" ]
+}
+
 static_library("starboard_platform") {
   sources = [
     "//starboard/shared/egl/system_egl.cc",
@@ -316,6 +320,7 @@ static_library("starboard_platform") {
   ]
 
   deps = [
+    ":tuberush_player_mode",
     ":media_codec_video_decoder_helpers",
     "//base",
     "//third_party/opus",
