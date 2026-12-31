@@ -51,3 +51,9 @@ The TV advertised a 36,700,160 bps ceiling for AV1 UHD. The affected 701 track a
 Keep average and peak limits independent, use a distinct buffer for the outgoing Request, and preserve unrelated fields. Treat the observed SABR layout as version-specific. Recheck the actual format after every engine or player change. A menu entry, a successful capability query or a VP9 recovery alone cannot verify AV1 playback.
 
 Run the commands above, compare the pinned and distributed script hashes, then check both players on the two linked videos and repeat three live trials per player. Verify 701, HDR PQ, DD+ 328 and six-channel eARC separately from audible sound. Record startup, dropped frames, stalls, seeking and resume. Test signed QA and Gold independently before promoting a release.
+
+## Player selector regression checks
+
+Build the UI from `scripts/player_mode.js` via `scripts/build_u_js.py`. Pin the generated script by commit in Blink and in the APK verifier. The early script restores `tubeRushPlayer` from `ytaf-configuration`. Android receives 0 (standard) or 1 (Media3) through `TubeRush.PlayerMode` from the top-level YouTube origin. The choice applies when Starboard creates the next player. Keep existing DRM and output constraints. An explicit preference overrides the QA startup flag.
+
+Use the green key, open video player settings, then open the first item. Switch both ways while playing. Check the video ID, playlist, approximate position, pause state, and persistence after cold launch. A live switch intentionally returns to the live edge. Check for an active ExoPlayerBridge or video_decoder thread. ExoPlayer:Frame can outlive a switch and is insufficient evidence by itself. Confirm the hardware codec via media.resource_manager, display PQ via SurfaceFlinger and E-AC3 with six channels via audio_flinger. Confirm sound with a listener.

@@ -42,6 +42,10 @@ O arquivo [SHA256SUMS.txt](https://github.com/HeliumMarcos/TubeRush/releases/lat
 
 A versão estável [v2.1.7](https://github.com/HeliumMarcos/TubeRush/releases/tag/v2.1.7) usa por padrão 40 Mbps para AV1 e 100 Mbps para os demais codecs. A [branch de atualização](https://github.com/HeliumMarcos/TubeRush/tree/upgrade/cobalt-27-lts-30) testa Cobalt 27.LTS.30 e limites independentes de média e pico. Baixe a versão estável para uso diário.
 
+**Escolher o player na versão 2.2.0-alpha.1 desta branch**
+
+Pressione o botão verde do controle para abrir as configurações do TubeRush. Entre em **Configurações do Reprodutor de Vídeo → Player de vídeo** e escolha **Padrão do Cobalt** ou **Media3 (ExoPlayer)**. A escolha fica salva na TV. A troca reabre o vídeo perto do ponto atual e pode levar alguns segundos. Em uma live, você volta ao vivo e perde o ponto do DVR. A versão estável 2.1.7 não inclui o seletor.
+
 O perfil Equilibrado mantém 1× durante a reprodução normal. Se o atraso superar 30 segundos por pelo menos 30 segundos, o app pode adiantar a transmissão preservando parte do buffer. Ele respeita o uso do DVR e espera dois minutos entre correções.
 
 <details>
