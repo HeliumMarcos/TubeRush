@@ -21,8 +21,12 @@
     (k !== 'uhd' || active4k || profile.supportsUhd === true));
   const label = valid ? variants[edition].label : 'Edição desconhecida';
   function url(release, key = edition) {
+    const samePreview = key !== edition && release?.prerelease === true &&
+      /^v\d+\.\d+\.\d+-(alpha|beta|rc)\.\d+$/.test(release.tag_name) &&
+      release.tag_name === 'v' + root.h5vcc.tizentube.GetVersion();
     if (!valid || (key !== edition && !alternatives.includes(key)) ||
-        !release || release.draft || release.prerelease || !/^v\d+\.\d+\.\d+$/.test(release.tag_name) ||
+        !release || release.draft ||
+        (!samePreview && (release.prerelease || !/^v\d+\.\d+\.\d+$/.test(release.tag_name))) ||
         !Array.isArray(release.assets)) return null;
     const file = variants[key].file;
     const expected = 'https://github.com/HeliumMarcos/TubeRush/releases/download/' + release.tag_name + '/' + file;
@@ -33,7 +37,7 @@
   async function switchTo(key) {
     if (!alternatives.includes(key)) return false;
     const current = root.h5vcc.tizentube.GetVersion();
-    if (!/^\d+\.\d+\.\d+$/.test(current)) return false;
+    if (!/^\d+\.\d+\.\d+(-(alpha|beta|rc)\.\d+)?$/.test(current)) return false;
     const tag = 'v' + current;
     const response = await root.fetch('https://api.github.com/repos/HeliumMarcos/TubeRush/releases/tags/' + tag);
     if (!response.ok) return false;

@@ -194,7 +194,7 @@ replace_once('value:"enableUpdater"}]}:null',
              '{icon:"SYSTEM_UPDATE"},[{customAction:{action:"TT_EDITION",parameters:v.key}}]))]}:null')
 replace_once('case"UPDATE_DOWNLOAD":',
              'case"TT_EDITION":window.TTEdition.switchTo(t).then(url=>{if(url)ho("UPDATE_DOWNLOAD",url);'
-             'else Va("Edição indisponível","Verifique se a versão estável inclui o APK escolhido.",null)})'
+             'else Va("Edição indisponível","Verifique se a versão instalada inclui o APK escolhido.",null)})'
              '.catch(()=>Va("Falha ao consultar edições","Confira a conexão e tente novamente.",null));'
              'break;case"UPDATE_DOWNLOAD":')
 quality_function = code[code.index('function Mr(e){var t=p(Cr,this).getAvailableQualityData();'):code.index('function Ir(){var e;if(!window._yttv')]

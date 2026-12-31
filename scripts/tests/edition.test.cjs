@@ -55,3 +55,18 @@ test('prime UHD once per VOD without overriding Auto, manual selections or live'
   assert.equal(edition.prime(player,'X','2160p'),false);
   assert.deepEqual(calls,[['small','hd2160'],'hd2160']);
 });
+
+test('switch only within the installed preview, never offer previews for automatic updates', async () => {
+  const version = '2.3.0-alpha.1';
+  const preview = JSON.parse(JSON.stringify(release).replaceAll('v2.3.0','v'+version));
+  preview.prerelease = true;
+  const client = create({
+    h5vcc:{tizentube:{GetDeviceProfile:()=>JSON.stringify(profile),GetVersion:()=>version}},
+    fetch:async url=>({ok:url.endsWith('/tags/v'+version),json:async()=>preview})
+  });
+  assert.equal(await client.switchTo('armv7'), preview.assets[2].browser_download_url);
+  assert.equal(client.url(preview),null);
+  assert.equal(app().url(preview,'armv7'),null);
+  preview.tag_name='v2.3.0-alpha.2';
+  assert.equal(await client.switchTo('armv7'),false);
+});
