@@ -87,6 +87,15 @@ def verify(apk):
     print(hashlib.sha256(apk.read_bytes()).hexdigest(), apk.name)
 
 
+def verify_debug_mode(src, apk, config):
+    aapt = src / "third_party/android_sdk/public/build-tools/36.0.0/aapt2"
+    lines = subprocess.check_output([str(aapt), "dump", "badging", str(apk)]).splitlines()
+    if not any(line.startswith(b"package: name='io.gh.heliummarcos.tizentube.cobalt'") for line in lines):
+        raise SystemExit("Missing TubeRush package in compiled manifest")
+    if (b"application-debuggable" in lines) != (config == "qa"):
+        raise SystemExit(f"Unexpected Android debugging setting for {config}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("src", type=Path, help="dedicated, synced upstream src directory")
@@ -103,7 +112,9 @@ def main():
                     "-c", args.config, "--no-rbe"], cwd=src, check=True)
     subprocess.run(["autoninja", "-C", out, "-j", str(args.j),
                     "cobalt/android:cobalt_apk"], cwd=src, check=True)
-    verify(src / out / "apks/Cobalt.apk")
+    apk = src / out / "apks/Cobalt.apk"
+    verify(apk)
+    verify_debug_mode(src, apk, args.config)
 
 
 if __name__ == "__main__":
