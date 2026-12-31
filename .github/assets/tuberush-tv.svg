@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-labelledby="title desc">
+  <title id="title">TubeRush • Android TV + Google TV</title>
+  <desc id="desc">4K HDR • AV1 • VP9 • Dolby Digital Plus 5.1</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2=".3"><stop stop-color="#061225"/><stop offset="1" stop-color="#122c54"/></linearGradient>
+    <linearGradient id="blue" x2=".95" y2="1"><stop stop-color="#56f2fd"/><stop offset=".52" stop-color="#3592fa"/><stop offset="1" stop-color="#8056ff"/></linearGradient>
+    <linearGradient id="glow"><stop stop-color="#27cdf5" stop-opacity="0"/><stop offset=".6" stop-color="#52eaff"/><stop offset="1" stop-color="#8176fc"/></linearGradient>
+    <clipPath id="panel"><rect width="1200" height="300" rx="26"/></clipPath>
+    <path id="wave" d="M425 278 C760 265 707 -80 1001 112 S1248 259 1390 60"/>
+  </defs>
+  <g clip-path="url(#panel)" font-family="Arial,Helvetica,sans-serif">
+    <rect width="1200" height="300" fill="url(#bg)"/>
+    <g fill="none" stroke="url(#glow)" stroke-width="1.4" opacity=".46">
+      <use href="#wave" y="-100"/><use href="#wave" y="-80"/><use href="#wave" y="-60"/>
+      <use href="#wave" y="-40"/><use href="#wave" y="-20"/><use href="#wave"/>
+      <use href="#wave" y="20"/><use href="#wave" y="40"/><use href="#wave" y="60"/>
+      <use href="#wave" y="80"/><use href="#wave" y="100"/><use href="#wave" y="120"/>
+      <use href="#wave" y="140"/><use href="#wave" y="160"/>
+    </g>
+    <g transform="translate(62 89)">
+      <rect width="120" height="120" rx="33" fill="url(#blue)"/>
+      <path d="M40 30 87 60 40 90Z" fill="white" stroke="white" stroke-width="6" stroke-linejoin="round"/>
+      <path d="M17 50H31M10 60H31M19 70H31" stroke="#d1fbff" stroke-width="4" stroke-linecap="round"/>
+    </g>
+    <text x="212" y="153" font-size="78" font-weight="700" letter-spacing="-4" fill="#fff">Tube<tspan fill="#64ddff">Rush</tspan></text>
+    <text x="217" y="199" font-size="24" fill="#c5d9f5" letter-spacing="1">Android TV + Google TV</text>
+    <g transform="translate(790 57)">
+      <rect width="324" height="173" rx="16" stroke="url(#blue)" stroke-width="4" fill="#07152c"/>
+      <path d="M129 174V191M195 174V191M97 192H227" stroke="#90cfff" stroke-linecap="round" stroke-width="5"/>
+      <text x="162" text-anchor="middle" y="87" font-weight="700" font-size="52" fill="#fff">4K <tspan fill="#63e7fb">HDR</tspan></text>
+      <text x="162" text-anchor="middle" y="125" font-size="20" letter-spacing="1" fill="#b6cff4">AV1 · VP9 · DD+ 5.1</text>
+    </g>
+  </g>
+</svg>
