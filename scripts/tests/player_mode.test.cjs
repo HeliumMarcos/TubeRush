@@ -51,7 +51,11 @@ test('VOD retains playlist, timestamp and pause only for this video', async () =
   assert.deepEqual(c.calls, [0,'save','#/watch?v=A&list=L&t=43s','reload']);
   const after = client({session});
   let paused = false;
-  after.play({target:{tagName:'VIDEO', videoWidth:3840, pause(){paused=true;}}});
+  const target = {tagName:'VIDEO', videoWidth:3840, currentTime:43, readyState:4, pause(){paused=true;}};
+  after.play({target});
+  assert.equal(paused, false);
+  target.currentTime += 0.25;
+  after.play({target});
   assert.ok(paused);
   assert.equal(session.size, 0);
   assert.equal(after.play, undefined);

@@ -13,15 +13,24 @@
     if (pending) {
       sessionStorage.removeItem(key);
       const resume = JSON.parse(pending);
-      if (resume.id === id() && resume.expires > Date.now()) {
+      if (resume.expires > Date.now() && (!id() || resume.id === id())) {
         const restore = event => {
           const video = event.target;
-          if (video.tagName !== "VIDEO" || !video.videoWidth) return;
-          document.removeEventListener("playing", restore, true);
-          if (resume.id !== id() || resume.expires <= Date.now()) return;
-          video.pause();
+          if (resume.expires <= Date.now() || (id() && id() !== resume.id)) {
+            document.removeEventListener("timeupdate", restore, true);
+            return;
+          }
+          // Cobalt may fire playing during the initial seek, before YouTube
+          // has completed autoplay. Wait for the clock to actually advance.
+          if (video.tagName !== "VIDEO" || !video.videoWidth || video.paused ||
+              video.seeking || video.readyState < 3 || id() !== resume.id ||
+              video.currentTime <= resume.start + 0.1) return;
+          document.removeEventListener("timeupdate", restore, true);
+          const player = document.querySelector(".html5-video-player");
+          if (player?.pauseVideo) player.pauseVideo();
+          else video.pause();
         };
-        document.addEventListener("playing", restore, true);
+        document.addEventListener("timeupdate", restore, true);
       }
     }
   } catch (error) { warn(error); }
@@ -42,7 +51,7 @@
         params.delete("start");
         if (!live && video.currentTime > 0) params.set("t", Math.floor(video.currentTime) + "s");
         if (video.paused && !live) {
-          sessionStorage.setItem(key, JSON.stringify({ id: id(), expires: Date.now() + 60000 }));
+          sessionStorage.setItem(key, JSON.stringify({ id: id(), start: Math.floor(video.currentTime), expires: Date.now() + 60000 }));
         }
         history.replaceState(history.state, "", "#/watch?" + params);
         location.reload();
