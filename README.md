@@ -2,14 +2,15 @@
 
 ![TubeRush · Android TV + Google TV · 4K HDR · AV1 · VP9 · DD+ 5.1](.github/assets/tuberush-tv.svg)
 
-<p align="center"><strong>Escolha o codec, confira o áudio e ajuste a latência ao assistir ao YouTube na TV.</strong></p>
+<p align="center"><strong>Escolha entre Cobalt e Media3, confira o áudio 5.1 e ajuste a latência das lives na TV.</strong></p>
 
 <p align="center">
   <a href="https://github.com/HeliumMarcos/TubeRush/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/HeliumMarcos/TubeRush?label=stable&amp;color=057ba5"></a>
   <a href="https://github.com/HeliumMarcos/TubeRush/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/HeliumMarcos/TubeRush/total?color=086c7a"></a>
   <a href="https://github.com/HeliumMarcos/TubeRush/actions/workflows/tuberush-ci.yml"><img alt="TubeRush CI" src="https://img.shields.io/github/actions/workflow/status/HeliumMarcos/TubeRush/tuberush-ci.yml?branch=main&amp;label=CI"></a>
   <a href="https://github.com/HeliumMarcos/TubeRush/releases/latest"><img alt="ARMv7" src="https://img.shields.io/badge/APK-ARMv7-304f88"></a>
-  <a href="https://cobalt.dev"><img alt="Cobalt" src="https://img.shields.io/badge/engine-Cobalt-584cb3"></a>
+  <a href="https://cobalt.dev"><img alt="Cobalt" src="https://img.shields.io/badge/Cobalt-27.LTS.30-584cb3"></a>
+  <a href="#player"><img alt="AndroidX Media3" src="https://img.shields.io/badge/Media3-ExoPlayer-18794e"></a>
 </p>
 
 <p align="center"><a href="https://github.com/HeliumMarcos/TubeRush/releases/latest/download/TubeRush-armv7.apk"><b>Baixar APK</b></a> &nbsp; · &nbsp; <a href="#instalacao"><b>Instalação</b></a> &nbsp; · &nbsp; <a href="https://github.com/HeliumMarcos/TubeRush/releases"><b>Versões</b></a> &nbsp; · &nbsp; <a href="https://github.com/HeliumMarcos/TubeRush/actions/workflows/tuberush-ci.yml"><b>Testes</b></a></p>
@@ -40,11 +41,20 @@ O arquivo [SHA256SUMS.txt](https://github.com/HeliumMarcos/TubeRush/releases/lat
 
 ## Qualidade e reprodução ao vivo
 
-A versão estável [v2.1.7](https://github.com/HeliumMarcos/TubeRush/releases/tag/v2.1.7) usa por padrão 40 Mbps para AV1 e 100 Mbps para os demais codecs. A [branch de atualização](https://github.com/HeliumMarcos/TubeRush/tree/upgrade/cobalt-27-lts-30) testa Cobalt 27.LTS.30 e limites independentes de média e pico. Baixe a versão estável para uso diário.
+O [TubeRush v2.2.0](https://github.com/HeliumMarcos/TubeRush/releases/tag/v2.2.0) usa **Cobalt 27.LTS.30**. Esta versão corrige a seleção de faixas AV1 4K com picos de bitrate que antes podiam impedir a reprodução.
 
-**Escolher o player na versão 2.2.0-alpha.1 desta branch**
+<a id="player"></a>
+### Como trocar o player
 
-Pressione o botão verde do controle para abrir as configurações do TubeRush. Entre em **Configurações do Reprodutor de Vídeo → Player de vídeo** e escolha **Padrão do Cobalt** ou **Media3 (ExoPlayer)**. A escolha fica salva na TV. A troca reabre o vídeo perto do ponto atual e pode levar alguns segundos. Em uma live, você volta ao vivo e perde o ponto do DVR. A versão estável 2.1.7 não inclui o seletor.
+1. Pressione o **botão verde** do controle para abrir as configurações do TubeRush.
+2. Entre em **Configurações do Reprodutor de Vídeo → Player de vídeo**.
+3. Escolha **Padrão do Cobalt** ou **Media3 (ExoPlayer)**. A TV salva a preferência.
+
+A troca reabre o vídeo perto do ponto atual e mantém a pausa. Em lives, a troca volta ao vivo e perde a posição do DVR.
+
+### Limites de bitrate e latência
+
+Os limites de média e pico são independentes. Os valores iniciais são **55 e 100 Mbps para AV1** e **100 e 150 Mbps para VP9, HEVC, AVC e demais codecs**. Eles orientam a seleção de faixas. A capacidade real depende da TV, da rede e do conteúdo.
 
 O perfil Equilibrado mantém 1× durante a reprodução normal. Se o atraso superar 30 segundos por pelo menos 30 segundos, o app pode adiantar a transmissão preservando parte do buffer. Ele respeita o uso do DVR e espera dois minutos entre correções.
 
