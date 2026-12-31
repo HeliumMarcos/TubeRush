@@ -1,7 +1,7 @@
 /* Operational policy only. References and signed transport data are not capabilities. */
 (function(root,build){var api=build();if(typeof module==='object'&&module.exports)module.exports=api;else root.TTL1BitratePolicy=api;})(typeof window==='object'?window:globalThis,function(){
   'use strict';
-  var DEFAULTS=Object.freeze({av1Mbps:40,otherMbps:100});
+  var DEFAULTS=Object.freeze({av1Mbps:55,otherMbps:100});
   var CODEC_MULTIPLIERS=Object.freeze({
     vod:Object.freeze({AV1:1.70,VP9:1.35,HEVC:1.35,AVC:1.00}),
     live:Object.freeze({AV1:1.50,VP9:1.25,HEVC:1.25,AVC:1.00})
@@ -60,10 +60,18 @@
     }
     return null;
   }
+  function codecLimits(cfg,codec){
+    cfg=cfg||{};
+    var key=({AV1:'Av1',VP9:'Vp9',HEVC:'Hevc',AVC:'Avc'})[codec]||'Other';
+    var avg=key==='Av1'?DEFAULTS.av1Mbps:cap(cfg.maxOtherBitrateMbps,100);
+    return {average:cap(cfg['max'+key+'BitrateMbps'],avg),
+            peak:cap(cfg['max'+key+'PeakMbps'],key==='Av1'?100:150)};
+  }
   function assess(meta,cfg,supported){
-    var limits=resolveConfig(cfg),isAv1=/av01|av1/i.test(meta&&meta.mimeType||''),limitMbps=isAv1?limits.av1Mbps:limits.otherMbps;
+    var codec=codecFamily(meta&&meta.mimeType),limits=codecLimits(cfg,codec),isAv1=codec==='AV1',limitMbps=limits.average;
     var rate=representativeBitrate(meta),result={state:'DISCOVERED',reason:null,representative:rate,limitMbps:limitMbps};
     if(supported===false){result.state='BLOCKED_CODEC';result.reason='hardware-codec';}
+    else if(Number(meta&&meta.bitrate)>limits.peak*1e6){result.state='BLOCKED_CAP';result.reason=isAv1?'av1-peak-limit':'other-peak-limit';result.limitMbps=limits.peak;}
     else if(!rate){result.state='UNKNOWN';result.reason='bitrate-unknown';}
     else if(rate.bps>limitMbps*1e6){result.state='BLOCKED_CAP';result.reason=isAv1?'av1-bitrate-limit':'other-bitrate-limit';}
     else if(supported!==true){result.state='UNKNOWN';result.reason='capability-unknown';}
@@ -73,5 +81,5 @@
     var rank={AV1:0,av1:0,VP9:1,vp9:1,HEVC:2,hevc:2,AVC:3,avc:3,'H.264':3};
     return rows.filter(function(r){return r.state==='READY';}).slice().sort(function(a,b){return (b.height||0)-(a.height||0)||Number(!!b.hdr)-Number(!!a.hdr)||(rank[a.codec]??9)-(rank[b.codec]??9)||(b.fps||0)-(a.fps||0)||String(a.id||'').localeCompare(String(b.id||''));});
   }
-  return {DEFAULTS:DEFAULTS,CODEC_MULTIPLIERS:CODEC_MULTIPLIERS,resolveConfig:resolveConfig,codecFamily:codecFamily,isHdrFormat:isHdrFormat,representativeBitrate:representativeBitrate,streamBitrate:streamBitrate,effectiveBitrate:effectiveBitrate,compareVisualQuality:compareVisualQuality,assess:assess,rankReady:rankReady};
+  return {DEFAULTS:DEFAULTS,CODEC_MULTIPLIERS:CODEC_MULTIPLIERS,resolveConfig:resolveConfig,codecFamily:codecFamily,isHdrFormat:isHdrFormat,representativeBitrate:representativeBitrate,streamBitrate:streamBitrate,effectiveBitrate:effectiveBitrate,compareVisualQuality:compareVisualQuality,assess:assess,rankReady:rankReady,codecLimits:codecLimits};
 });

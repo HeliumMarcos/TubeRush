@@ -1,3 +1,4 @@
+import json
 import os
 import argparse
 from pathlib import Path
@@ -17,17 +18,26 @@ header = """// TubeRush L1 - honest per-format capability and bitrate policy
 (function() {
     if (window.__ttL1Patched) return;
     window.__ttL1Patched = true;
-    // Do not hide AV1 globally; clamp synthetic VBR peak probes (35M..250M) and normalize vp9.2 alias.
+    // Preserve AV1 probes through 100 Mbps and the existing VP9 alias handling.
     window.__ttShouldHideAv1 = function() { return false; };
     function normalizeMime(mime) {
         if (typeof mime !== 'string') return mime;
         return mime.replace(/\\bvp9\\.2\\b/gi, 'vp09.02.51.10.01.09.16.09.00');
     }
+    function probeLimit(mime) {
+        var key = /av01|av1/i.test(mime) ? 'Av1' : /vp0?9/i.test(mime) ? 'Vp9' :
+                  /hvc1|hev1/i.test(mime) ? 'Hevc' : /avc1|avc3/i.test(mime) ? 'Avc' : 'Other';
+        var value;
+        try { value = JSON.parse(localStorage.getItem('ytaf-configuration') || '{}')['max'+key+'PeakMbps']; } catch (_) {}
+        if (value === 'unlimited') return Infinity;
+        return (Number(value)>0 ? Number(value) : key==='Av1' ? 100 : 150)*1000000;
+    }
     function clampPeakMime(mime) {
         if (typeof mime !== 'string') return mime;
+        var limit = probeLimit(mime);
         return normalizeMime(mime).replace(/;\\s*bitrate=(\\d+)/gi, function(match, p1) {
             var n = parseInt(p1, 10);
-            return (n > 35000000 && n <= 250000000) ? '; bitrate=35000000' : match;
+            return (n > limit && n <= 250000000) ? '; bitrate=' + limit : match;
         });
     }
     if (window.MediaSource && typeof MediaSource.isTypeSupported === 'function') {
@@ -67,7 +77,8 @@ header = """// TubeRush L1 - honest per-format capability and bitrate policy
             var q = cfg;
             if (cfg && cfg.video && typeof cfg.video === 'object') {
                 var ct = typeof cfg.video.contentType === 'string' ? clampPeakMime(cfg.video.contentType) : cfg.video.contentType;
-                var br = typeof cfg.video.bitrate === 'number' && cfg.video.bitrate > 35000000 && cfg.video.bitrate <= 250000000 ? 35000000 : cfg.video.bitrate;
+                var limit = probeLimit(ct);
+                var br = typeof cfg.video.bitrate === 'number' && cfg.video.bitrate > limit && cfg.video.bitrate <= 250000000 ? limit : cfg.video.bitrate;
                 if (ct !== cfg.video.contentType || br !== cfg.video.bitrate) {
                     q = Object.assign({}, cfg, {video: Object.assign({}, cfg.video, {contentType: ct, bitrate: br})});
                 }
@@ -91,15 +102,52 @@ quality_action_target = 'function ho(e,t){switch(e){'
 assert code.count(quality_action_target) == 1, "custom action dispatcher must match once"
 code = code.replace(quality_action_target, quality_action_target + 'case"TT_QUALITY_SELECT":if(window.__ttQualityController)window.__ttQualityController.select(t.videoId,t.id);break;', 1)
 
-code = code.replace('preferredVideoQuality:"auto"', 'preferredVideoQuality:"2160p",maxAv1BitrateMbps:"40",maxOtherBitrateMbps:"100",liveLatencyProfile:"balanced",liveDropProtection:!0,liveAutoCatchupOnResume:!0', 1)
+code = code.replace('preferredVideoQuality:"auto"', 'preferredVideoQuality:"2160p",maxAv1BitrateMbps:"55",maxOtherBitrateMbps:"100",maxAv1PeakMbps:"100",maxVp9PeakMbps:"150",maxHevcPeakMbps:"150",maxAvcPeakMbps:"150",maxOtherPeakMbps:"150",tubeRushPlayer:"standard",liveLatencyProfile:"balanced",liveDropProtection:!0,liveAutoCatchupOnResume:!0', 1)
+
+player_target = '{name:ga("settings.options.videoPlayer.options.patching.title")'
+player_menu = (
+    '{name:"Player de vídeo",icon:"VIDEO_QUALITY",value:null,menuId:"tt-player-mode",'
+    'menuHeader:{title:"Player de vídeo",subtitle:"A troca reabre o vídeo. Lives voltam ao vivo."},'
+    'options:[{name:"Padrão do Cobalt",key:"tubeRushPlayer",value:"standard"},'
+    '{name:"Media3 (ExoPlayer)",key:"tubeRushPlayer",value:"media3"}]}'
+)
+assert player_target in code
+code = code.replace(player_target, player_menu + ',' + player_target, 1)
 
 codec_menu_target = 'options:["any","vp9","av01","avc1"].map(e=>({name:"any"===e?ga("settings.options.videoPlayer.options.codecAny"):e.toUpperCase(),key:"preferredVideoCodec",value:e}))}'
-codec_menu_replacement = codec_menu_target + ',{name:"Limite máximo de bitrate (AV1)",icon:"VIDEO_QUALITY",value:null,menuId:"tt-max-av1-bitrate",menuHeader:{title:"Limite máximo de bitrate (AV1)",subtitle:"Define o teto para AV1 (padrão: 40 Mbps)"},options:["20","30","40","60","100","unlimited"].map(e=>({name:"unlimited"===e?"Sem limite":`${e} Mbps`+("40"===e?" (Padrão)":""),key:"maxAv1BitrateMbps",value:e}))},{name:"Limite máximo de bitrate (VP9/AVC/HEVC)",icon:"VIDEO_QUALITY",value:null,menuId:"tt-max-other-bitrate",menuHeader:{title:"Limite máximo de bitrate (VP9/AVC/HEVC)",subtitle:"Define o teto para VP9, H.264/AVC, H.265/HEVC e outros (padrão: 100 Mbps)"},options:["45","60","80","100","120","150","unlimited"].map(e=>({name:"unlimited"===e?"Sem limite":`${e} Mbps`+("100"===e?" (Padrão)":""),key:"maxOtherBitrateMbps",value:e}))},{name:"Modo Ao Vivo (Latência)",icon:"SPEED",value:null,menuId:"tt-live-latency-profile",menuHeader:{title:"Modo Ao Vivo (Latência)",subtitle:"Controla o atraso e o buffer em transmissões ao vivo"},options:[{id:"balanced",label:"Equilibrado (Mais estável)"},{id:"low",label:"Baixa Latência"},{id:"off",label:"Padrão do YouTube (Desligado)"}].map(o=>({name:o.label,key:"liveLatencyProfile",value:o.id}))},{name:"Proteção contra perda de quadros (Lives)",icon:"VIDEO_QUALITY",value:"liveDropProtection"},{name:"Retorno automático ao vivo (PiP/Pause)",icon:"SPEED",value:"liveAutoCatchupOnResume"}'
+# Inherit the previous shared average once, so editing "Demais" later cannot
+# change the other three controls. Existing per-codec settings take priority.
+config_reader = 'function Ma(e){return void 0===za[e]'
+assert config_reader in code
+code = code.replace(config_reader, """;['Vp9','Hevc','Avc'].forEach(function(codec){
+    var key='max'+codec+'BitrateMbps';
+    if (za && za[key]===undefined) za[key]=za.maxOtherBitrateMbps || '100';
+});""" + config_reader, 1)
+
+def bitrate_menus():
+    menus = []
+    for key, label in [('Av1','AV1'), ('Vp9','VP9'), ('Hevc','HEVC'), ('Avc','AVC'), ('Other','Demais codecs')]:
+        for peak in (False, True):
+            kind = 'Peak' if peak else 'Bitrate'
+            title = label + (' · Pico' if peak else ' · Média')
+            default = ('100' if peak else '55') if key == 'Av1' else ('150' if peak else '100')
+            values = ([40,50,60,80,90,100,120,128,150,180,200] if peak else
+                      [20,25,30,35,40,45,50,55,60,75,80,85,100,120,150])
+            options = [{'name':str(n)+' Mbps'+(' (Padrão)' if str(n)==default else ''),
+                        'key':'max'+key+kind+'Mbps','value':str(n)} for n in values]
+            options.append({'name':'Sem limite','key':'max'+key+kind+'Mbps','value':'unlimited'})
+            menus.append({'name':title,'icon':'VIDEO_QUALITY','value':None,
+                          'menuId':'tt-max-'+key.lower()+'-'+kind.lower(),
+                          'menuHeader':{'title':title,'subtitle':'Limite de '+('pico anunciado' if peak else 'bitrate médio')+' para novas reproduções'},
+                          'options':options})
+    return ','.join(json.dumps(m,ensure_ascii=False,separators=(',',':')) for m in menus)
+
+codec_menu_replacement = codec_menu_target + ',' + bitrate_menus() + ',{name:"Modo Ao Vivo (Latência)",icon:"SPEED",value:null,menuId:"tt-live-latency-profile",menuHeader:{title:"Modo Ao Vivo (Latência)",subtitle:"Controla o atraso e o buffer em transmissões ao vivo"},options:[{id:"balanced",label:"Equilibrado (Mais estável)"},{id:"low",label:"Baixa Latência"},{id:"off",label:"Padrão do YouTube (Desligado)"}].map(o=>({name:o.label,key:"liveLatencyProfile",value:o.id}))},{name:"Proteção contra perda de quadros (Lives)",icon:"VIDEO_QUALITY",value:"liveDropProtection"},{name:"Retorno automático ao vivo (PiP/Pause)",icon:"SPEED",value:"liveAutoCatchupOnResume"}'
 assert codec_menu_target in code, "codec_menu_target not found in userScript.js"
 code = code.replace(codec_menu_target, codec_menu_replacement, 1)
 
 ia_target = 'function Ia(e,t){console.info("Setting key",e,"to",t),za[e]=t,window.localStorage[Ba]=JSON.stringify(za),Ra.dispatchEvent(new CustomEvent("configChange",{detail:{key:e,value:t}}))}'
-ia_replacement = 'function Ia(e,t){var prevHide=window.__ttShouldHideAv1&&window.__ttShouldHideAv1();console.info("Setting key",e,"to",t),za[e]=t,window.localStorage[Ba]=JSON.stringify(za),Ra.dispatchEvent(new CustomEvent("configChange",{detail:{key:e,value:t}}));if(("maxAv1BitrateMbps"===e||"preferredVideoCodec"===e)&&window.__ttShouldHideAv1&&window.__ttShouldHideAv1()!==prevHide)setTimeout(function(){location.reload()},300)}'
+ia_replacement = 'function Ia(e,t,applied){if(e==="tubeRushPlayer"&&!applied){if(t!==Ma(e))window.TTPlayerMode.change(t,()=>Ia(e,t,true));return;}var prevHide=window.__ttShouldHideAv1&&window.__ttShouldHideAv1();console.info("Setting key",e,"to",t),za[e]=t,window.localStorage[Ba]=JSON.stringify(za),Ra.dispatchEvent(new CustomEvent("configChange",{detail:{key:e,value:t}}));if(("maxAv1BitrateMbps"===e||"preferredVideoCodec"===e)&&window.__ttShouldHideAv1&&window.__ttShouldHideAv1()!==prevHide)setTimeout(function(){location.reload()},300)}'
 assert ia_target in code, "ia_target not found in userScript.js"
 code = code.replace(ia_target, ia_replacement, 1)
 
@@ -127,6 +175,11 @@ tag_target = 'r=n.tag_name.replace("v","")'
 tag_replacement = 'r=n.tag_name.replace(/^v/,"").split("-")[0]'
 assert code.count(tag_target) == 1, "tag_target must match once"
 code = code.replace(tag_target, tag_replacement, 1)
+version_check = (repo_root / "scripts/release_version.js").read_text(encoding="utf-8").strip()
+comparison = "browser_download_url,r!==t"
+assert code.count(comparison) == 1, "updater comparison must match once"
+code = code.replace(comparison, "browser_download_url,(" + version_check + ")(n.tag_name,t)", 1)
+
 
 social_target = 'options:[{name:"GitHub",link:"https://github.com/reisxd/TizenTube"},{name:"YouTube",link:"https://www.youtube.com/@tizenbrew"},{name:"Discord",link:"https://discord.gg/m2P7v8Y2qR"},{name:`Telegram (${ga("settings.options.socialMedia.announcements")})`,link:"https://t.me/tizentubecobaltofficial"},{name:`Telegram (${ga("settings.options.socialMedia.group")})`,link:"https://t.me/tizentubeofficial"},{name:ga("settings.options.socialMedia.website"),link:"https://tizentube.6513006.xyz"},{name:"Buy Me A Coffee",link:"https://www.buymeacoffee.com/reisxd"},{name:ga("settings.options.socialMedia.githubSponsors"),link:"https://github.com/sponsors/reisxd"}]'
 social_replacement = 'options:[{name:"GitHub",link:"https://github.com/HeliumMarcos"},{name:"Telegram",link:"https://t.me/HeliumMarcos"},{name:"Buy Me A Coffee",link:"https://buymeacoffee.com/heliumzyzzy"}]'
@@ -978,6 +1031,7 @@ runtime = "\n(function(){if(window.__ttVp9Fallback)return;\n" + po_bundle + "\nw
 with open(out_path, "w", encoding="utf-8", newline="\n") as f:
     policy = (repo_root / "scripts" / "l1" / "src" / "bitrate-policy.js").read_text(encoding="utf-8")
     live_policy = (repo_root / "scripts" / "l1" / "src" / "live-policy.js").read_text(encoding="utf-8")
-    f.write(header + "\n" + policy + "\n" + live_policy + "\n" + quality_runtime + runtime + code)
+    player = (repo_root / "scripts" / "player_mode.js").read_text(encoding="utf-8")
+    f.write(header + "\n" + player + "\n" + policy + "\n" + live_policy + "\n" + quality_runtime + runtime + code)
 
 print("Built clean u.js:", os.path.getsize(out_path))

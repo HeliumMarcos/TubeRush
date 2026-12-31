@@ -34,7 +34,6 @@
 #include "media/base/decoder_buffer.h"
 #include "media/base/key_systems_support_registration.h"
 #include "media/base/media_log.h"
-#include "media/base/media_switches.h"
 #include "media/base/renderer_factory.h"
 #include "media/base/starboard/experimental_features.h"
 #include "media/base/starboard/sbmedia_interface.h"
@@ -51,6 +50,12 @@
 #include "third_party/blink/public/web/web_view.h"
 #include "third_party/blink/public/web/web_view_observer.h"
 #include "ui/gfx/geometry/size_conversions.h"
+
+#if BUILDFLAG(IS_STARBOARD)
+#include "base/command_line.h"
+#include "cobalt/renderer/renderer_thread_parker.h"
+#include "content/public/common/content_switches.h"
+#endif  // BUILDFLAG(IS_STARBOARD)
 
 #if BUILDFLAG(IS_IOS_TVOS)
 #include "media/starboard/url_player_demuxer.h"
@@ -197,7 +202,9 @@ void CobaltContentRendererClient::EnsureH5vccSettingsRemoteInitialized() {
 }
 
 CobaltContentRendererClient::CobaltContentRendererClient()
-    : h5vcc_settings_remote_(nullptr, base::OnTaskRunnerDeleter(nullptr)) {
+    : media_memory_allocator_(
+          std::make_unique<::media::StarboardMediaExternalMemoryAllocator>()),
+      h5vcc_settings_remote_(nullptr, base::OnTaskRunnerDeleter(nullptr)) {
   CHECK_CALLED_ON_VALID_THREAD(main_thread_checker_);
 }
 
@@ -253,6 +260,15 @@ void CobaltContentRendererClient::OnGetSbWindow(uint64_t handle) {
 
 void CobaltContentRendererClient::RenderThreadStarted() {
   CHECK(content::RenderThread::IsMainThread());
+
+#if BUILDFLAG(IS_STARBOARD)
+  // The in-process renderer main thread is not joined at shutdown, so let
+  // teardown park it.
+  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
+          ::switches::kSingleProcess)) {
+    RegisterCurrentThreadAsRendererForParking();
+  }
+#endif  // BUILDFLAG(IS_STARBOARD)
 
   // Register h5vcc scheme for renders to use Fetch API.
   blink::WebSecurityPolicy::RegisterURLSchemeAsSupportingFetchAPI(
@@ -385,9 +401,11 @@ bool CobaltContentRendererClient::IsDecoderSupportedVideoType(
 
 ::media::ExternalMemoryAllocator*
 CobaltContentRendererClient::GetMediaAllocator() {
-  base::AutoLock scoped_lock(media_allocator_lock_);
-  return is_external_memory_pool_enabled_ ? media_memory_allocator_.get()
-                                          : nullptr;
+  // The external memory pool allocates from DecoderBufferAllocator, which is
+  // not installed when kCobaltDisableDecoderBufferAllocator is enabled.
+  return ::media::DecoderBuffer::Allocator::Get()
+             ? media_memory_allocator_.get()
+             : nullptr;
 }
 
 void CobaltContentRendererClient::RunScriptsAtDocumentStart(
@@ -403,8 +421,11 @@ void CobaltContentRendererClient::GetStarboardRendererFactoryTraits(
   CHECK(content::RenderThread::IsMainThread());
 
   // TODO(b/383327725) - Cobalt: Inject these values from the web app.
-  renderer_factory_traits->audio_write_duration_local =
-      base::Microseconds(kSbPlayerWriteDurationLocal);
+  // Note: The local audio write duration intentionally differs from
+  // |kSbPlayerWriteDurationLocal| (0.5s) to align with Cobalt C25 and earlier,
+  // which use 1s. It can be overridden by the "CobaltAudioWriteDuration"
+  // feature for experiments (e.g., 0.5s). See b/433993748.
+  renderer_factory_traits->audio_write_duration_local = base::Seconds(1);
   renderer_factory_traits->audio_write_duration_remote =
       base::Microseconds(kSbPlayerWriteDurationRemote);
   renderer_factory_traits->viewport_size = viewport_size_;
@@ -425,30 +446,6 @@ void CobaltContentRendererClient::GetStarboardRendererFactoryTraits(
     experimental_features = ParseH5vccSettings(std::move(settings));
   }
   renderer_factory_traits->experimental_features = experimental_features;
-
-  // The feature is enabled by default; H5vcc settings still take precedence
-  // when the web app explicitly sets the key, so external memory pooling can
-  // be toggled dynamically (e.g. for a holdback experiment). When the key is
-  // unset, fall back to the command-line/default feature state.
-  // TODO: b/378106931 - Once the H5vcc override is no longer needed, move this
-  // initialization back to
-  // CobaltContentRendererClient::RenderThreadStarted().
-  // The external memory pool routes allocations to DecoderBufferAllocator;
-  // disable it when DecoderBufferAllocator is disabled for PartitionAlloc.
-  const bool enable_external_pool =
-      !base::FeatureList::IsEnabled(
-          ::media::kCobaltDisableDecoderBufferAllocator) &&
-      experimental_features.Get(::media::kMediaUseExternalMediaMemoryPool)
-          .value_or(base::FeatureList::IsEnabled(
-              ::media::kCobaltUseExternalMediaMemoryPool));
-  {
-    base::AutoLock scoped_lock(media_allocator_lock_);
-    is_external_memory_pool_enabled_ = enable_external_pool;
-    if (is_external_memory_pool_enabled_ && !media_memory_allocator_) {
-      media_memory_allocator_ =
-          std::make_unique<::media::StarboardMediaExternalMemoryAllocator>();
-    }
-  }
 }
 
 void CobaltContentRendererClient::PostSandboxInitialized() {
@@ -461,7 +458,10 @@ void CobaltContentRendererClient::PostSandboxInitialized() {
   // CobaltContentRendererClient (which is destroyed on the main thread during
   // shutdown), and avoid thread_local ScopedClosureRunner which pulls in
   // __cxa_thread_atexit_impl (an illegal API leak in Evergreen).
-  if (base::HangWatcher::IsEnabled() && base::HangWatcher::GetInstance()) {
+  // Check GetInstance() rather than IsEnabled() so hidden/preload startup
+  // registers the renderer thread without reporting hangs while hidden; once
+  // visible, HangWatcher starts detecting on this thread.
+  if (base::HangWatcher::GetInstance()) {
     // Use kRendererThread as the type for this in-process renderer thread.
     base::ScopedClosureRunner unregister_thread_closure =
         base::HangWatcher::RegisterThread(

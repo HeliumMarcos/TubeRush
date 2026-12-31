@@ -237,3 +237,47 @@ test('when quality menu is active and AV1 is within cap, prepares supplemental V
  assert.equal(backToTv.streamingData,tvSd);
  instance.dispose();
 });
+
+function abrSample(peak=36700160,codec=8) {
+ const vi=n=>n<128?[n]:[(n&127)|128,...vi(Math.floor(n/128))];
+ const block=(n,data)=>[...vi(n*8+2),...vi(data.length),...data];
+ const video=[8,codec,24,...vi(2160),32,...vi(3840),88,30,96,...vi(peak),120,1];
+ const caps=[...block(1,video),...block(2,[8,2,16,6])];
+ return bytes(...block(1,[...block(38,caps),16,7]),...block(5,[8,12]));
+}
+test('AV1 capability alignment preserves unknown fields, audio and the original request',()=>{
+ const input=abrSample(),next=api.alignAv1Peak(input.buffer,100000000);
+ assert.notEqual(next,input.buffer);
+ assert.deepEqual(new Uint8Array(next),abrSample(100000000));
+ assert.deepEqual(input,abrSample());
+ for(const unchanged of [abrSample(36700160,5),abrSample(40000000),bytes(10,42,4),bytes(0)]) {
+   assert.equal(api.alignAv1Peak(unchanged,100000000),unchanged);
+ }
+ assert.equal(api.alignAv1Peak(input,35000000),input);
+ const offset=bytes(0,0,...input).subarray(2);
+ assert.deepEqual(new Uint8Array(api.alignAv1Peak(offset,120000000)),abrSample(120000000));
+});
+test('only eligible AV1 UHD on the same VOD stream uses the selected peak in a real Request',async()=>{
+ const env=browser(),raw=response(),url=alternate().streamingData.serverAbrStreamingUrl;
+ raw.streamingData.serverAbrStreamingUrl=url;
+ Object.assign(raw.streamingData.adaptiveFormats[0],{bitrate:82493197,averageBitrate:24105804});
+ env.cfg.maxAv1BitrateMbps='55';
+ env.cfg.maxAv1PeakMbps='100';
+ env.root.Request=Request;
+ let sent;
+ env.root.fetch=async input=>{sent=input;return {status:200}};
+ const ctl=api.create(env.root),body=abrSample().buffer;
+ ctl.noteAv1(raw);
+ const initial=new Request(url,{method:'POST',body});
+ await env.root.fetch(initial);
+ assert.notEqual(sent,initial);
+ assert.deepEqual(new Uint8Array(await sent.arrayBuffer()),abrSample(100000000));
+ assert.deepEqual(new Uint8Array(await initial.arrayBuffer()),abrSample());
+ for(const other of [url+'x',url.replace('sabr=1','sabr=0'),url.replace('googlevideo.com','example.org')])
+   assert.equal(ctl.rewrite(other,body),body);
+ env.cfg.maxAv1PeakMbps='80';ctl.noteAv1(raw);
+ assert.equal(ctl.rewrite(url,body),body);
+ env.cfg.maxAv1PeakMbps='100';raw.videoDetails.isLive=true;ctl.noteAv1(raw);
+ assert.equal(ctl.rewrite(url,body),body);
+ ctl.dispose();
+});

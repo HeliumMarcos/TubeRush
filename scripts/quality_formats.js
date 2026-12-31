@@ -56,15 +56,17 @@
       var rate = representative ? representative.bps : 0, fps = positive(f.fps);
       var transfer = f.colorInfo && f.colorInfo.transferCharacteristics || '';
       var hdr = policy.isHdrFormat(f);
-      var limits = policy.resolveConfig(config), max = (c === 'AV1' ? limits.av1Mbps : limits.otherMbps) * 1e6, reason = null;
+      var limits = policy.codecLimits(config,c), max = limits.average * 1e6, reason = null;
       if (f.height > 2160 || positive(f.width) > 3840 || fps > 60) reason = 'hardware-dimensions';
       else if (c === 'Desconhecido') reason = 'codec-unknown';
       else {
         try { if (supports && !supports(normalizeMime(f.mimeType, transfer))) reason = 'hardware-codec'; }
         catch (_) { reason = 'hardware-codec'; }
       }
+      if (!reason && positive(f.bitrate) > limits.peak * 1e6) { reason = c === 'AV1' ? 'av1-peak-limit' : 'other-peak-limit'; max = limits.peak * 1e6; }
       if (!reason && !rate) reason = 'bitrate-unknown';
-      if (!reason && rate > max) reason = c === 'AV1' ? 'av1-bitrate-limit' : 'other-bitrate-limit';
+      if (!reason && representative.source !== 'liveBitrate' && rate > max)
+        reason = c === 'AV1' ? 'av1-bitrate-limit' : 'other-bitrate-limit';
       var parts = [f.height + 'p']; if (hdr) parts.push('HDR');
       parts.push(fps ? fps + ' FPS' : 'FPS não informado');
       parts.push(rate ? Number((rate / 1000000).toFixed(2)) + ' Mbps' : 'Bitrate não informado'); parts.push(c);
@@ -127,9 +129,15 @@
     function number(value) { return Number(Number(value).toFixed(2)).toString().replace('.',','); }
     var title=[row.height+'p']; if (row.hdr) title.push('HDR'); if (row.fps) title.push(number(row.fps)+' fps');
     var status='';
-    if (row.reason==='av1-bitrate-limit' || row.reason==='other-bitrate-limit') status='Limite '+number(row.limitMbps)+' Mbps';
+    if (row.reason==='av1-peak-limit' || row.reason==='other-peak-limit') status='Limite de pico '+number(row.limitMbps)+' Mbps';
+    else if (row.reason==='av1-bitrate-limit' || row.reason==='other-bitrate-limit') status='Limite '+number(row.limitMbps)+' Mbps';
     else if (row.blocked) status='Indisponível';
-    return {title:title.join('\u2002'),subtitle:row.codec+'\u2002'+(row.bitrate ? number(row.bitrateMbps) : '—')+' Mbps',status:status};
+    var rateText=(row.bitrate ? number(row.bitrateMbps) : '—')+' Mbps';
+    if (row.advertisedPeakBps) {
+      var mean=row.bitrate && row.bitrateKind!=='liveBitrate' ? 'Média '+number(row.bitrateMbps)+' · ' : '';
+      rateText=mean+'Pico '+number(row.advertisedPeakBps/1000000)+' Mbps';
+    }
+    return {title:title.join('\u2002'),subtitle:row.codec+'\u2002'+rateText,status:status};
   }
   function create(root) {
     var parse = JSON.parse.bind(JSON), entries = new Map(), tvEntries = new Map(), manual = null, intent = null, wrappers = [], disposed = false, timer = null;
@@ -139,6 +147,12 @@
     function player() { return root.document.getElementById('movie_player') || root.document.querySelector('.html5-video-player'); }
     function currentId() { try { return player().getVideoData().video_id; } catch (_) { return null; } }
     function sync() { var id=currentId(); if(manual && id && manual.videoId!==id)manual=null; if(intent && id && intent.videoId!==id)intent=null; }
+    var retryId=null;
+    try {
+      var retry=parse(root.sessionStorage.getItem('tt-av1-retry'));
+      root.sessionStorage.removeItem('tt-av1-retry');
+      if (retry && retry.expires>Date.now()) retryId=retry.id;
+    } catch (_) {}
     function config() { try { return parse(root.localStorage.getItem('ytaf-configuration') || '{}'); } catch (_) { return {}; } }
     function supports(mime) { return !root.MediaSource || root.MediaSource.isTypeSupported(normalizeMime(mime)); }
     function supplemental(videoId) {
@@ -197,8 +211,48 @@
       response.__ttQualityCatalogueKey=entries.get(id).__ttQualityCatalogueKey;
       while (entries.size > 8) { var key=Array.from(entries.keys()).find(function (k) { return k!==currentId(); }); if (!key) break; entries.delete(key); tvEntries.delete(key); }
       var raw=entries.get(id), sel=manual && manual.videoId===id ? manual : null, selected=resolveSelectedId(raw,sel);
-      try { response.streamingData.adaptiveFormats=allowedFormats(raw,config(),supports,selected); }
+      var cfg=config();
+      if (id===retryId && !sel) cfg=Object.assign({},cfg,{preferredVideoCodec:'vp9'});
+      try { response.streamingData.adaptiveFormats=allowedFormats(raw,cfg,supports,selected); }
       catch (_) { if (selected) manual=null; response.streamingData.adaptiveFormats=allowedFormats(raw,config(),supports); }
+      if (root.__ttVp9Fallback && root.__ttVp9Fallback.noteAv1) root.__ttVp9Fallback.noteAv1(response);
+    }
+    var stopRecovery = function () {};
+    function watchAv1Startup(p, videoId, row, position) {
+      stopRecovery();
+      if (!row || row.codec !== 'AV1' || row.height !== 2160 || !row.hdr ||
+          !p.addEventListener || !p.removeEventListener || !root.location || !root.history) return;
+      var raw = tvEntries.get(videoId);
+      if (!raw || isLiveResponse(raw)) return;
+      // Only retry when a fresh automatic selection will actually use matching VP9.
+      var alternative = allowedFormats(raw, { ...config(), preferredVideoCodec:'vp9' }, supports).some(function (f) {
+        return codec(f)==='VP9' && Number(f.height)===row.height &&
+          Number(f.fps)===row.fps && policy.isHdrFormat(f);
+      });
+      if (!alternative) return;
+      var active = true, timeout;
+      function stop() {
+        active=false;
+        root.clearTimeout(timeout);
+        p.removeEventListener('onError', onError);
+        stopRecovery=function () {};
+      }
+      function onError(code) {
+        if (!active || disposed || code!==5 || !manual || manual.id!==row.id ||
+            currentId()!==videoId || !root.location.hash.startsWith('#/watch?')) return;
+        var params=new URLSearchParams(root.location.hash.split('?')[1]);
+        if (params.get('v')!==videoId) return;
+        stop();
+        try {root.sessionStorage.setItem('tt-av1-retry',stringify({id:videoId,expires:Date.now()+30000}));} catch (_) {}
+        // YouTube keeps its error overlay after loadVideoById. Reload the same
+        // watch route once. Manual selection is in memory and resets on reload.
+        params.set('t',Math.floor(position)+'s');
+        root.history.replaceState(root.history.state,'',root.location.pathname+root.location.search+'#/watch?'+params);
+        root.location.reload();
+      }
+      p.addEventListener('onError',onError);
+      timeout=root.setTimeout(stop,15000);
+      stopRecovery=stop;
     }
     function select(videoId,id) {
       sync(); if (disposed || currentId()!==videoId) return false;
@@ -218,6 +272,7 @@
       intent={videoId:videoId,time:time,paused:paused,expires:Date.now()+60000};
       var loadArgs={videoId:videoId,startSeconds:time};
       if (row) loadArgs.suggestedQuality=qualityForHeight(row.height);
+      watchAv1Startup(p,videoId,paused ? null : row,time);
       method.call(p,loadArgs);
       if (row) applySelectedQuality();
       return true;
@@ -321,7 +376,7 @@
       if (!installed && root.setTimeout) timer=root.setTimeout(installMenu,500);
     }
     return {getMenuDiagnostics:function(){return Object.assign({},menuDiagnostics);},apply:apply,applySelectedQuality:applySelectedQuality,getRows:getRows,select:select,getSelection:getSelection,getPlaybackIntent:getPlaybackIntent,installMenu:installMenu,dispose:function () {
-      disposed=true; if (timer!=null) root.clearTimeout(timer); entries.clear(); tvEntries.clear(); manual=null; intent=null;
+      disposed=true; stopRecovery(); if (timer!=null) root.clearTimeout(timer); entries.clear(); tvEntries.clear(); manual=null; intent=null;
       wrappers.forEach(function (w) { if (w.instance.resolveCommand===w.patched) w.instance.resolveCommand=w.original; }); wrappers=[];
     }};
   }

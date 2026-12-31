@@ -167,13 +167,25 @@ test('generated capability calls clamp synthetic peak bitrate probes and normali
  const root={MediaSource:{isTypeSupported:m=>{calls.push(m);return true}},navigator:{mediaCapabilities:{decodingInfo:async c=>{calls.push(c);return result}}}};root.window=root;
  vm.runInNewContext(js.slice(0,js.indexOf('})();')+5),root);
  const mime='video/webm; codecs="vp9.2"; bitrate=120000000';root.MediaSource.isTypeSupported(mime);
- assert.equal(calls[0],'video/webm; codecs="vp09.02.51.10.01.09.16.09.00"; bitrate=35000000');
+ assert.equal(calls[0],'video/webm; codecs="vp09.02.51.10.01.09.16.09.00"; bitrate=120000000');
+ for (const key of ['Av1','Vp9','Hevc','Avc','Other']) {
+   for (const kind of ['Bitrate','Peak']) {
+     assert.ok(js.includes('"key":"max'+key+kind+'Mbps"'));
+   }
+ }
  const probe='video/mp4; codecs="av01.0.12M.10"; bitrate=2000000000';root.MediaSource.isTypeSupported(probe);
  assert.equal(calls[1],probe);
  const query={video:{contentType:'video/mp4; codecs="av01"',bitrate:90000000}};
  assert.equal(await root.navigator.mediaCapabilities.decodingInfo(query),result);
- assert.equal(calls[2].video.bitrate,35000000);
- assert.match(js,/maxAv1BitrateMbps:"40",maxOtherBitrateMbps:"100"/);assert.doesNotMatch(js,/smooth: true/);
+ assert.equal(calls[2].video.bitrate,90000000);
+ for (const n of [82493197,100000000,100000001]) {
+   const prefix='video/mp4; codecs="av01.0.12M.10"; bitrate=';
+   root.MediaSource.isTypeSupported(prefix+n);
+   assert.equal(calls.at(-1),prefix+Math.min(n,100000000));
+   await root.navigator.mediaCapabilities.decodingInfo({video:{...query.video,bitrate:n}});
+   assert.equal(calls.at(-1).video.bitrate,Math.min(n,100000000));
+ }
+ assert.match(js,/maxAv1BitrateMbps:"55",maxOtherBitrateMbps:"100"/);assert.doesNotMatch(js,/smooth: true/);
  }finally{for(const f of fs.readdirSync(tmp))fs.unlinkSync(path.join(tmp,f));fs.rmdirSync(tmp)}
 });
 
@@ -208,6 +220,17 @@ test('controller merges supplemental VP9 formats into getRows and normalizes vp9
  assert.match(webInput.streamingData.adaptiveFormats[0].mimeType,/vp09\.02\.51\.10\.01\.09\.16\.09\.00/);
 });
 
+test('the quality menu distinguishes average from announced peak and never treats a live peak as a mean',()=>{
+ const f=av1(701,2160,24105804,{bitrate:82493197});
+ const api=require('../quality_formats.js');
+ assert.match(api.present(catalogue(response(f),{},()=>true)[0]).subtitle,/Média 24,11 · Pico 82,49 Mbps/);
+ const live=response({...f,averageBitrate:0});
+ live.videoDetails.isLive=true;
+ const r=catalogue(live,{},()=>true)[0];
+ assert.equal(r.blocked,false);
+ assert.doesNotMatch(api.present(r).subtitle,/Média/);
+ assert.equal(catalogue(live,{maxAv1PeakMbps:'80'},()=>true)[0].reason,'av1-peak-limit');
+});
 test('live streams with only peak bitrate select highest effectiveBitrate (AVC 6.5 > VP9 3.48)',()=>{
  const liveInput={videoDetails:{videoId:'9B48Zrg5s18',isLive:true,isLiveContent:true},streamingData:{adaptiveFormats:[
   {itag:303,height:1080,width:1920,fps:60,mimeType:'video/webm; codecs="vp9"',bitrate:3480000},
@@ -242,4 +265,64 @@ test('quality menu marks the currently playing track with CHECK and updates imme
  assert.equal(list.items[2].compactLinkRenderer.secondaryIcon,undefined);
  assert.equal(list.items[3].compactLinkRenderer.secondaryIcon.iconType,'CHECK');
  assert.equal(list.selectedIndex,3);
+});
+
+function rescueFixture(options={}) {
+ const hdr={qualityLabel:'2160p HDR',fps:30};
+ const input=response(av1(701,2160,18000000,hdr),vp9(337,2160,14000000,{...hdr,fps:options.fps||30}),
+   {itag:328,mimeType:'audio/mp4; codecs="ec-3"',audioChannels:6});
+ const id=input.videoDetails.videoId,env=environment(input),events=[],urls=[];
+ const ctl=require('../quality_formats.js').create(env.root);
+ env.root.location={pathname:'/tv',search:'',hash:'#/watch?v='+id+'&list=abc',reload:()=>urls.push('reload')};
+ env.root.history={replaceState:(state,title,url)=>urls.push(url)};
+ env.player.addEventListener=(event,fn)=>events.push(fn);
+ env.player.removeEventListener=()=>{};
+ env.video.paused=!!options.paused;
+ ctl.apply(input);
+ ctl.select(id,ctl.getRows().find(r=>r.itag===701).id);
+ return {ctl,events,urls,env,id};
+}
+test('failed manual AV1 startup reloads once at the saved position and retains playlist',()=>{
+ const {events,urls,id}=rescueFixture();
+ events[0](2);assert.deepEqual(urls,[]);
+ events[0](5);events[0](5);
+ assert.deepEqual(urls,['/tv#/watch?v='+id+'&list=abc&t=42s','reload']);
+});
+test('AV1 recovery ignores navigation, new selections, paused playback and nonmatching VP9',()=>{
+ for(const action of ['navigate','dispose','auto']){
+   const {events,urls,env,ctl,id}=rescueFixture();
+   if(action==='navigate')env.navigate('hCixBMdgGxI');
+   if(action==='dispose')ctl.dispose();
+   if(action==='auto')ctl.select(id,null);
+   events[0](5);assert.deepEqual(urls,[]);
+ }
+ assert.equal(rescueFixture({paused:true}).events.length,0);
+ assert.equal(rescueFixture({fps:60}).events.length,0);
+});
+test('AV1 UHD accepts the 82.5 Mbps peak, caps at 100 Mbps and checks the average separately',()=>{
+ const item=(peak,avg=24105804)=>av1(701,2160,avg,{bitrate:peak,fps:30,qualityLabel:'2160p HDR'});
+ const row=f=>catalogue(response(f),{},()=>true)[0];
+ assert.equal(row(item(82493197)).blocked,false);
+ assert.equal(row(item(100000000)).blocked,false);
+ assert.equal(row(item(100000001)).reason,'av1-peak-limit');
+ assert.equal(row(item(82493197,55000001)).reason,'av1-bitrate-limit');
+ assert.equal(row(vp9(337,2160,23000000,{bitrate:120000000})).blocked,false);
+});
+test('UHD HDR DD+ VOD keeps eligible AV1 in automatic and respects explicit VP9',()=>{
+ const hdr={qualityLabel:'HDR',fps:30};
+ const audio={itag:328,mimeType:'audio/mp4; codecs="ec-3"',audioChannels:6};
+ const input=response(av1(701,2160,18000000,hdr),vp9(337,2160,12000000,hdr),
+   av1(700,1440,9000000,hdr),vp9(336,1440,7000000,hdr),av1(699,1080,3000000,hdr),audio);
+ const ids=(config=cfg,supports=()=>true,id)=>allowedFormats(input,config,supports,id).map(f=>f.itag);
+ assert.deepEqual(ids(),[701,700,699,328]);
+ assert.deepEqual(ids({...cfg,preferredVideoCodec:'vp9'}),[337,336,699,328]);
+ assert.deepEqual(ids(cfg,()=>true,catalogue(input,cfg,()=>true).find(r=>r.itag===700).id),[700,328]);
+ const original=[701,700,699,328];
+ assert.deepEqual(ids({...cfg,preferredVideoCodec:'av01'}),original);
+ assert.deepEqual(ids(cfg,m=>!m.includes('vp09')),original);
+ input.videoDetails.isLiveContent=true;
+ assert.deepEqual(ids(),original);
+ input.videoDetails.isLiveContent=false;
+ audio.audioChannels=2;
+ assert.deepEqual(ids(),original);
 });

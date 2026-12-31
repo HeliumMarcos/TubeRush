@@ -22,7 +22,6 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
-import android.app.ApplicationExitInfo;
 import android.app.Service;
 import android.app.PictureInPictureParams;
 import android.content.Context;
@@ -35,32 +34,40 @@ import android.media.AudioManager;
 import android.os.Build;
 import android.provider.Settings;
 import android.util.Rational;
-import android.view.Surface;
 import android.view.Display;
+import android.os.Debug;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Process;
 import android.view.InputDevice;
 import android.view.Surface;
+import android.view.Window;
+import android.view.WindowManager;
 import android.view.accessibility.CaptioningManager;
 import androidx.annotation.Nullable;
-import androidx.annotation.RequiresApi;
 import androidx.annotation.VisibleForTesting;
 import dev.cobalt.media.AudioOutputManager;
+import dev.cobalt.media.ExoPlayerManager;
 import dev.cobalt.media.VideoSurfaceView;
 import dev.cobalt.util.DisplayUtil;
 import dev.cobalt.util.Holder;
 import dev.cobalt.util.Log;
+import dev.cobalt.util.ProcessExitReasonHelper;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.List;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import org.chromium.base.CommandLine;
+import org.chromium.base.memory.CobaltMemoryInfoBridge;
 import org.jni_zero.CalledByNative;
 import org.jni_zero.JNINamespace;
 import org.jni_zero.NativeMethods;
@@ -91,10 +98,15 @@ public class BaseStarboardBridge {
 
   private Surface mVideoSurface;
   private final Object mVideoSurfaceLock = new Object();
+  // Handles of the SbPlayers that are currently playing, i.e. whose playback rate is greater than
+  // 0. The screen is kept on while it isn't empty. Guarded by itself.
+  private final Set<Long> mActivePlayers = new HashSet<>();
+  private final Handler mMainHandler = new Handler(Looper.getMainLooper());
   private final CobaltSystemConfigChangeReceiver mSysConfigChangeReceiver;
   private final CobaltTextToSpeechHelper mTtsHelper;
   // TODO(cobalt): Re-enable these classes or remove if unnecessary.
   private final AudioOutputManager mAudioOutputManager;
+  private final ExoPlayerManager mExoPlayerManager;
   private final AudioPermissionRequester mAudioPermissionRequester;
   private final ResourceOverlay mResourceOverlay;
   private final AdvertisingId mAdvertisingId;
@@ -141,6 +153,7 @@ public class BaseStarboardBridge {
   private final long mTimeNanosecondsPerMicrosecond = 1000;
   private static final String YTS_CERT_SCOPE_SYSTEM_PROPERTY = "ro.vendor.youtube.cert_scope";
   private static final String DEFAULT_DEVICE_NAME = "Android";
+  private static final int INVALID_GRAPHICS_MEMORY_KB = -1;
   private static volatile Boolean sWasLowMemoryKilledForTesting;
   private final Natives mNatives = BaseStarboardBridgeJni.get();
 
@@ -162,11 +175,13 @@ public class BaseStarboardBridge {
     mSysConfigChangeReceiver = null;
     mTtsHelper = null;
     mAudioOutputManager = new AudioOutputManager(appContext);
+    mExoPlayerManager = new ExoPlayerManager(appContext);
     mAudioPermissionRequester = null;
     mResourceOverlay = new ResourceOverlay(appContext);
     mAdvertisingId = null;
     mIsAmatiDevice = false;
     mNativeApp = 0;
+    sInstance = this;
   }
 
   public BaseStarboardBridge(
@@ -190,6 +205,7 @@ public class BaseStarboardBridge {
     mSysConfigChangeReceiver = new CobaltSystemConfigChangeReceiver(appContext, mStopRequester);
     mTtsHelper = new CobaltTextToSpeechHelper(appContext);
     mAudioOutputManager = new AudioOutputManager(appContext);
+    mExoPlayerManager = new ExoPlayerManager(appContext);
     mAudioPermissionRequester = new AudioPermissionRequester(appContext, activityHolder);
     mResourceOverlay = new ResourceOverlay(appContext);
     mAdvertisingId = new AdvertisingId(appContext);
@@ -286,6 +302,8 @@ public class BaseStarboardBridge {
     }
     mActivities.put(activity, Boolean.TRUE);
     mActivityHolder.set(activity);
+    // FLAG_KEEP_SCREEN_ON is set per window, so (re-)apply it to the started activity.
+    updateKeepScreenOn(activity);
     mSysConfigChangeReceiver.setForeground(true);
     if (isActivityLifecycleCoordinationEnabled()) {
       // Only resume services and trigger foreground logic on 0 -> 1 started activity transition.
@@ -300,6 +318,9 @@ public class BaseStarboardBridge {
   protected void onActivityStop(Activity activity) {
     Log.i(TAG, "onActivityStop ran: " + activity);
     mActivities.put(activity, Boolean.FALSE);
+    // Clears FLAG_KEEP_SCREEN_ON, as |activity| is now stopped. onActivityStart() sets it again if
+    // a player is still playing.
+    updateKeepScreenOn(activity);
     if (isActivityLifecycleCoordinationEnabled()) {
       // Only suspend services and disable foreground config updates if no other activity instance
       // is currently started.
@@ -747,6 +768,11 @@ public class BaseStarboardBridge {
     return mAudioOutputManager;
   }
 
+  @CalledByNative
+  ExoPlayerManager getExoPlayerManager() {
+    return mExoPlayerManager;
+  }
+
   /** Returns Java layer implementation for AudioPermissionRequester */
   @SuppressWarnings("unused")
   @CalledByNative
@@ -827,6 +853,71 @@ public class BaseStarboardBridge {
     Activity activity = mActivityHolder.get();
     if (activity instanceof BaseCobaltActivity) {
       ((BaseCobaltActivity) activity).setVideoSurfaceBounds(x, y, width, height);
+    }
+  }
+
+  /**
+   * Called when |player| is playing, i.e. its playback rate is set to a value greater than 0. The
+   * screen is kept on while any player is playing. Can be called from any thread. Calling it for a
+   * player that is already playing, e.g. when its playback rate changes, has no effect.
+   */
+  @CalledByNative
+  void addActivePlayer(long player) {
+    boolean isFirstActivePlayer;
+    synchronized (mActivePlayers) {
+      isFirstActivePlayer = mActivePlayers.add(player) && mActivePlayers.size() == 1;
+    }
+    if (isFirstActivePlayer) {
+      mMainHandler.post(() -> updateKeepScreenOn(mActivityHolder.get()));
+    }
+  }
+
+  /**
+   * Called when |player| is no longer playing, i.e. its playback rate is set to 0 or it is being
+   * destroyed. Can be called from any thread. Calling it for a player that isn't playing, e.g. when
+   * a paused player is destroyed, has no effect.
+   */
+  @CalledByNative
+  void removeActivePlayer(long player) {
+    boolean wasLastActivePlayer;
+    synchronized (mActivePlayers) {
+      wasLastActivePlayer = mActivePlayers.remove(player) && mActivePlayers.isEmpty();
+    }
+    if (wasLastActivePlayer) {
+      mMainHandler.post(() -> updateKeepScreenOn(mActivityHolder.get()));
+    }
+  }
+
+  /**
+   * Sets FLAG_KEEP_SCREEN_ON on the window of |activity| if it is started and any player is
+   * playing, and clears it otherwise. Must be called on the UI thread. It always applies the latest
+   * state instead of the state at the time it was posted, so that calls posted from different
+   * threads can't be applied out of order.
+   */
+  private void updateKeepScreenOn(Activity activity) {
+    Window window = activity != null ? activity.getWindow() : null;
+    if (window == null) {
+      // The flag will be applied once an activity is started.
+      return;
+    }
+    // A stopped activity's window isn't visible, so it doesn't need the flag.
+    boolean isStarted = Boolean.TRUE.equals(mActivities.get(activity));
+    boolean hasActivePlayers;
+    synchronized (mActivePlayers) {
+      hasActivePlayers = !mActivePlayers.isEmpty();
+    }
+    boolean keepScreenOn = isStarted && hasActivePlayers;
+    boolean isKeepScreenOnSet =
+        (window.getAttributes().flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0;
+    if (keepScreenOn == isKeepScreenOnSet) {
+      return;
+    }
+    if (keepScreenOn) {
+      window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+      Log.i(TAG, "Screen keep-on enabled for media playback.");
+    } else {
+      window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+      Log.i(TAG, "Screen keep-on disabled.");
     }
   }
 
@@ -1214,48 +1305,43 @@ public class BaseStarboardBridge {
   protected void hideSplashScreen() {}
 
   @CalledByNative
+  protected void onPrimaryMainFrameNavigationStarted() {}
+
+  @CalledByNative
   protected void setStartupMilestone(int milestone) {}
 
   @CalledByNative
   protected void setStartupDiagnosisInfo(String key, String value) {}
+
+  /**
+   * Returns the "summary.graphics" value of ActivityManager memory info for this process, in KB, or
+   * INVALID_GRAPHICS_MEMORY_KB if it can't be read.
+   */
+  @CalledByNative
+  public int getUsedGraphicsMemoryKb() {
+    ActivityManager activityManager =
+        (ActivityManager) mAppContext.getSystemService(Context.ACTIVITY_SERVICE);
+    if (activityManager == null) {
+      return INVALID_GRAPHICS_MEMORY_KB;
+    }
+    try {
+      Debug.MemoryInfo[] infos = activityManager.getProcessMemoryInfo(new int[] {Process.myPid()});
+      if (infos == null || infos.length == 0 || infos[0] == null) {
+        return INVALID_GRAPHICS_MEMORY_KB;
+      }
+      return CobaltMemoryInfoBridge.getGraphicsMemoryKb(infos[0]);
+    } catch (RuntimeException e) {
+      Log.w(TAG, "Unable to read process memory info", e);
+      return INVALID_GRAPHICS_MEMORY_KB;
+    }
+  }
 
   @CalledByNative
   public boolean getWasLowMemoryKilled() {
     if (sWasLowMemoryKilledForTesting != null) {
       return sWasLowMemoryKilledForTesting;
     }
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-      return false;
-    }
-    if (mAppContext == null) {
-      return false;
-    }
-    ActivityManager am = (ActivityManager) mAppContext.getSystemService(Context.ACTIVITY_SERVICE);
-    if (am == null) {
-      return false;
-    }
-    return ApiHelperForR.getWasLowMemoryKilled(am);
-  }
-
-  @RequiresApi(Build.VERSION_CODES.R)
-  private static final class ApiHelperForR {
-    private ApiHelperForR() {}
-
-    static boolean getWasLowMemoryKilled(ActivityManager am) {
-      try {
-        // Query the latest process exit reason for this package (pid <= 0).
-        List<ApplicationExitInfo> reasons =
-            am.getHistoricalProcessExitReasons(
-                /* package_name= */ null, /* pid= */ 0, /* maxNum= */ 1);
-        if (reasons == null || reasons.isEmpty() || reasons.get(0) == null) {
-          return false;
-        }
-        return reasons.get(0).getReason() == ApplicationExitInfo.REASON_LOW_MEMORY;
-      } catch (RuntimeException e) {
-        Log.w(TAG, "Failed to get historical process exit reasons", e);
-        return false;
-      }
-    }
+    return ProcessExitReasonHelper.getWasLowMemoryKilled(mAppContext);
   }
 
   @VisibleForTesting

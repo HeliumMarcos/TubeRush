@@ -20,11 +20,26 @@ source_set("gpu") {
 
   deps = [
     "//base",
+    "//cobalt/browser:memory_ablation",
     "//cobalt/media/service",
     "//cobalt/media/service/mojom",
     "//components/viz/common",
     "//components/viz/service",
     "//content/public/child",
     "//content/public/gpu",
+    "//ui/gl",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+
+  sources = [ "cobalt_content_gpu_client_unittest.cc" ]
+
+  deps = [
+    ":gpu",
+    "//base",
+    "//testing/gtest",
+    "//ui/gl",
   ]
 }
