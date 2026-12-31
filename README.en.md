@@ -21,15 +21,14 @@ TubeRush is an independent YouTube client designed for a TV remote. The quality 
 
 ## Which TubeRush 2.3.0 APK should I use?
 
-Both players are included in all three editions. For Android 7–9, keep [2.2.0 for ARMv7](https://github.com/HeliumMarcos/TubeRush/releases/tag/v2.2.0).
+Both editions include Cobalt and Media3. For Android 7–9, keep [2.2.0 for ARMv7](https://github.com/HeliumMarcos/TubeRush/releases/tag/v2.2.0).
 
 | Android TV app compatibility | APK | Requirement |
 |---|---|---|
 | 32-bit ARM apps with 4K output, including TCL C7K | **[TubeRush-4k-a14-v7.apk](https://github.com/HeliumMarcos/TubeRush/releases/download/v2.3.0/TubeRush-4k-a14-v7.apk)** | Android 14+ |
 | 32-bit ARM apps, Full HD or 4K | **[TubeRush-armv7.apk](https://github.com/HeliumMarcos/TubeRush/releases/download/v2.3.0/TubeRush-armv7.apk)** | Android 10+ |
-| 64-bit ARM apps, Full HD or 4K | ARM64 (64-bit, <code>arm64-v8a</code>) · build in progress | Android 10+ |
 
-Check the Android runtime with `adb shell getprop ro.product.cpu.abilist`. Choose the 64-bit APK only if the list includes `arm64-v8a`. Physical ARM64 playback testing is pending. An ARMv8-A processor can run 32-bit Android. If the OS only lists 32-bit ARM ABIs, choose ARMv7.
+Both APKs require 32-bit ARM app support. Check that `adb shell getprop ro.product.cpu.abilist` includes `armeabi-v7a`. Neither APK runs on 64-bit-only Android.
 
 In **4K Edition**, the **2160p** preference prioritizes an eligible UHD track from the first frame of on-demand videos. Android controls the UI resolution. If no 4K track meets your bitrate limits or the video only offers lower resolutions, compatible tracks remain available. Choose **Automática** in the quality menu to allow adaptive resolution. Live streams follow their own policy.
 
