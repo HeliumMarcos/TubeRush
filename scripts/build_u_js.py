@@ -157,7 +157,7 @@ assert code.count(or_reset_target) == 1, "or_reset_target must match once"
 code = code.replace(or_reset_target, or_reset_replacement, 1)
 
 or_fn_target = 'function Or(){var e=Ma(wr);'
-or_fn_replacement = 'function Or(){if(window.__ttQualityController&&window.__ttQualityController.getSelection&&window.__ttQualityController.getSelection()){window.__ttQualityController.applySelectedQuality();return}var e=Ma(wr);'
+or_fn_replacement = 'function Or(){if(window.__ttQualityController?.isAdaptive?.())return;if(window.__ttQualityController&&window.__ttQualityController.getSelection&&window.__ttQualityController.getSelection()){window.__ttQualityController.applySelectedQuality();return}var e=Ma(wr);'
 assert code.count(or_fn_target) == 1, "or_fn_target must match once"
 code = code.replace(or_fn_target, or_fn_replacement, 1)
 

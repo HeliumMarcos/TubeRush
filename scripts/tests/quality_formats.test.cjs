@@ -326,3 +326,46 @@ test('UHD HDR DD+ VOD keeps eligible AV1 in automatic and respects explicit VP9'
  audio.audioChannels=2;
  assert.deepEqual(ids(),original);
 });
+test('4K Edition prefers eligible UHD on VOD and retains audio and manual tracks',()=>{
+ const audio={itag:328,mimeType:'audio/mp4; codecs="ec-3"'};
+ const input=response(vp9(335,1080,5e6),av1(701,2160,15e6),audio);
+ const ids=(options,selected)=>allowedFormats(input,{...cfg,...options},()=>true,selected).map(f=>f.itag);
+ assert.deepEqual(ids({uhdStart:true}),[701,328]);
+ assert.deepEqual(ids({uhdStart:false}),[335,701,328]);
+ const manual=catalogue(input,cfg,()=>true).find(r=>r.itag===335);
+ assert.deepEqual(ids({uhdStart:true},manual.id),[335,328]);
+ assert.deepEqual(ids({uhdStart:true,maxAv1BitrateMbps:'10'}),[335,328]);
+ input.videoDetails.isLive=true;
+ assert.deepEqual(ids({uhdStart:true}),[335,701,328]);
+});
+test('4K startup retains the menu, respects explicit auto and stops retrying after fallback',()=>{
+ const input=response(vp9(335,1080,5e6),av1(701,2160,15e6));
+ const env=environment(input), timers=new Map();let n=0;
+ env.root.TTEdition={uhd:true,defaultQuality:'2160p'};
+ env.root.setTimeout=fn=>{timers.set(++n,fn);return n};
+ env.root.clearTimeout=k=>timers.delete(k);
+ const ctl=require('../quality_formats.js').create(env.root);
+ ctl.apply(input);
+ assert.deepEqual(input.streamingData.adaptiveFormats.map(x=>x.itag),[701]);
+ assert.deepEqual(ctl.getRows().map(x=>x.height),[2160,1080]);
+ function ticks(count){for(let i=0;i<count;i++){const batch=[...timers.values()];timers.clear();batch.forEach(fn=>fn())}}
+ env.video.paused=true;ticks(20);
+ assert.equal(env.calls.length,0);
+ env.video.paused=false;ticks(14);
+ assert.equal(env.calls.length,1);assert.ok(ctl.isAdaptive());
+ ctl.apply(input);ticks(20);
+ assert.equal(env.calls.length,1);
+ assert.deepEqual(input.streamingData.adaptiveFormats.map(x=>x.itag),[335,701]);
+ ctl.dispose();assert.equal(timers.size,0);
+});
+test('4K Edition respects Auto, lower preferences and no eligible 4K',()=>{
+ for(const preference of ['auto','1080p','720p']){
+  const input=response(vp9(335,1080,5e6),av1(701,2160,15e6));
+  const env=environment(input);
+  env.root.TTEdition={uhd:true,defaultQuality:'2160p'};
+  env.root.localStorage.getItem=()=>JSON.stringify({...cfg,preferredVideoQuality:preference});
+  const ctl=require('../quality_formats.js').create(env.root);ctl.apply(input);
+  assert.deepEqual(input.streamingData.adaptiveFormats.map(x=>x.itag),[335,701]);
+  ctl.dispose();
+ }
+});

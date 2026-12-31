@@ -59,7 +59,7 @@
   function prime(player, videoId, preference) {
     if (!uhd || !videoId || primed === videoId || preference !== '2160p') return false;
     try {
-      if (root.__ttQualityController?.getSelection?.() || player.getVideoData?.()?.isLive ||
+      if (root.__ttQualityController?.isAdaptive?.() || root.__ttQualityController?.getSelection?.() || player.getVideoData?.()?.isLive ||
           player.getVideoStats?.()?.live || !root.location.hash.startsWith('#/watch?')) return false;
       const q = quality(player.getAvailableQualityData(), preference);
       if (q !== 'hd2160') return false;

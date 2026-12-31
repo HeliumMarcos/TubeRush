@@ -118,6 +118,12 @@
         allowed = Array.from(winners.values());
       }
     }
+    if (selectedId == null && config?.uhdStart && !isLiveResponse(response)) {
+      // For an explicit 2160p preference the TV player can otherwise pick the
+      // lower VP9 ladder and hide eligible 4K tracks before its first frame.
+      const uhd = allowed.filter(r => r.height === 2160);
+      if (uhd.length) allowed = uhd;
+    }
     var ids = new Set(allowed.map(function (r) { return r.id; }));
     return formats(response).filter(function (f) { return /^audio\//i.test(f.mimeType || '') || ids.has(identity(response,f)); }).map(function (f) {
       if (!/^video\//i.test(f.mimeType || '')) return f;
@@ -147,7 +153,41 @@
     function player() { return root.document.getElementById('movie_player') || root.document.querySelector('.html5-video-player'); }
     function currentId() { try { return player().getVideoData().video_id; } catch (_) { return null; } }
     function sync() { var id=currentId(); if(manual && id && manual.videoId!==id)manual=null; if(intent && id && intent.videoId!==id)intent=null; }
-    var retryId=null;
+    var retryId=null, adaptiveId=null, uhdId=null, uhdTimer=null;
+    function stopUhdWatch() {
+      if (uhdTimer != null) root.clearTimeout(uhdTimer);
+      uhdTimer=null;
+      uhdId=null;
+    }
+    function watchUhd(id) {
+      if (uhdId===id || !root.setTimeout) return;
+      stopUhdWatch();
+      uhdId=id;
+      let previous=-1, stalled=0, pending=0;
+      function check() {
+        if (disposed || uhdId!==id || manual || adaptiveId===id) return stopUhdWatch();
+        const current=currentId(), v=root.document.querySelector('video');
+        if (!current || current!==id || !v) {
+          if (++pending>=15) return stopUhdWatch();
+        } else {
+          pending=0;
+          const time=v.currentTime || 0;
+          if (v.ended) return stopUhdWatch();
+          // A user pause, an intentional seek or a backgrounded app is not a stall.
+          if (v.paused || v.seeking || root.document.hidden || Math.abs(time-previous)>0.1) stalled=0;
+          else stalled++;
+          previous=time;
+          if (v.error || stalled>=12) {
+            stopUhdWatch();
+            // Reload the original ladder only once. Keep the user preference for other videos.
+            if (currentId()===id && !manual) select(id,null);
+            return;
+          }
+        }
+        uhdTimer=root.setTimeout(check,1000);
+      }
+      uhdTimer=root.setTimeout(check,1000);
+    }
     try {
       var retry=parse(root.sessionStorage.getItem('tt-av1-retry'));
       root.sessionStorage.removeItem('tt-av1-retry');
@@ -212,9 +252,13 @@
       while (entries.size > 8) { var key=Array.from(entries.keys()).find(function (k) { return k!==currentId(); }); if (!key) break; entries.delete(key); tvEntries.delete(key); }
       var raw=entries.get(id), sel=manual && manual.videoId===id ? manual : null, selected=resolveSelectedId(raw,sel);
       var cfg=config();
+      cfg.uhdStart = !!root.TTEdition?.uhd && !sel && adaptiveId !== id && id !== retryId &&
+        (cfg.preferredVideoQuality || root.TTEdition.defaultQuality) === '2160p';
       if (id===retryId && !sel) cfg=Object.assign({},cfg,{preferredVideoCodec:'vp9'});
       try { response.streamingData.adaptiveFormats=allowedFormats(raw,cfg,supports,selected); }
       catch (_) { if (selected) manual=null; response.streamingData.adaptiveFormats=allowedFormats(raw,config(),supports); }
+      if (cfg.uhdStart && !isLiveResponse(raw) && (!currentId() || currentId()===id) &&
+          response.streamingData.adaptiveFormats.some(f => Number(f.height)===2160)) watchUhd(id);
       if (root.__ttVp9Fallback && root.__ttVp9Fallback.noteAv1) root.__ttVp9Fallback.noteAv1(response);
     }
     var stopRecovery = function () {};
@@ -268,6 +312,8 @@
       if (typeof method!=='function') return false;
       var time=previous ? previous.time : typeof p.getCurrentTime==='function' ? Number(p.getCurrentTime()) : v && v.currentTime || 0;
       if (!Number.isFinite(time) || time<0) time=v && v.currentTime || 0;
+      stopUhdWatch();
+      adaptiveId=id==null ? videoId : null;
       manual=id==null ? null : {videoId:videoId,id:row.id,itag:row.itag,height:row.height,codec:row.codec,hdr:row.hdr,needsWeb:!!row.needsWeb};
       intent={videoId:videoId,time:time,paused:paused,expires:Date.now()+60000};
       var loadArgs={videoId:videoId,startSeconds:time};
@@ -300,7 +346,7 @@
         if (subtitle) r.subtitle={simpleText:subtitle}; if (checked) r.secondaryIcon={iconType:'CHECK'};
         return {compactLinkRenderer:r};
       }
-      list.items=[item('Automática',null,'',false,!isManual)];
+      list.items=[item('Automática',null,uhdId===id ? 'Permitir resoluções menores' : '',false,!isManual && uhdId!==id)];
       var playingIndex=-1;
       rows.forEach(function (r, idx) {
         var display=present(r);
@@ -375,8 +421,8 @@
       }
       if (!installed && root.setTimeout) timer=root.setTimeout(installMenu,500);
     }
-    return {getMenuDiagnostics:function(){return Object.assign({},menuDiagnostics);},apply:apply,applySelectedQuality:applySelectedQuality,getRows:getRows,select:select,getSelection:getSelection,getPlaybackIntent:getPlaybackIntent,installMenu:installMenu,dispose:function () {
-      disposed=true; stopRecovery(); if (timer!=null) root.clearTimeout(timer); entries.clear(); tvEntries.clear(); manual=null; intent=null;
+    return {getMenuDiagnostics:function(){return Object.assign({},menuDiagnostics);},apply:apply,applySelectedQuality:applySelectedQuality,getRows:getRows,select:select,getSelection:getSelection,isAdaptive:()=>!!adaptiveId && adaptiveId===currentId(),getPlaybackIntent:getPlaybackIntent,installMenu:installMenu,dispose:function () {
+      disposed=true; stopUhdWatch(); stopRecovery(); if (timer!=null) root.clearTimeout(timer); entries.clear(); tvEntries.clear(); manual=null; intent=null;
       wrappers.forEach(function (w) { if (w.instance.resolveCommand===w.patched) w.instance.resolveCommand=w.original; }); wrappers=[];
     }};
   }
