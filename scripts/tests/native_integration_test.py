@@ -52,10 +52,20 @@ class NativeIntegration(unittest.TestCase):
     def test_jni_bridge(self):
         java = (JAVA / "coat/BaseStarboardBridge.java").read_text()
         native = (ROOT / "starboard/android/shared/base_starboard_bridge.cc").read_text()
-        for method in ("installAppFromURL", "getVersion", "getArchitecture", "getBrandAndModel",
+        for method in ("installAppFromURL", "getVersion", "getArchitecture", "getDeviceProfile", "getBrandAndModel",
                        "setFrameRate", "showAlertDialog", "onPrimaryMainFrameNavigationStarted"):
             self.assertRegex(java, r"@CalledByNative\s+protected \w+ " + method + r"\(")
             self.assertIn("Java_BaseStarboardBridge_" + method + "(", native)
+
+    def test_edition_metadata(self):
+        source = (ROOT / "cobalt/shell/android/shell_apk/AndroidManifest.xml.jinja2").read_text()
+        template = Environment(undefined=StrictUndefined).from_string(source)
+        for edition in ("armv7", "arm64", "uhd"):
+            manifest = ET.fromstring(template.render(manifest_package=PACKAGE, debuggable="false",
+                                                     build_type="gold", tuberush_edition=edition).strip())
+            items = manifest.findall("application/meta-data")
+            self.assertEqual([item.get(ANDROID + "value") for item in items
+                              if item.get(ANDROID + "name") == "tuberush.edition"], [edition])
 
     def test_source_version(self):
         self.assertIn('#define COBALT_VERSION "27.lts.30"', (ROOT / "cobalt/version.h").read_text())

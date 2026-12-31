@@ -38,6 +38,7 @@ jobs:
             scripts/l1/tests/live-policy.test.cjs \
             scripts/tests/quality_formats.test.cjs \
             scripts/tests/player_mode.test.cjs \
+            scripts/tests/edition.test.cjs \
             scripts/tests/vp9_fallback.test.cjs \
             scripts/tests/live_controller.test.cjs
 

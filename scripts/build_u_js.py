@@ -102,7 +102,7 @@ quality_action_target = 'function ho(e,t){switch(e){'
 assert code.count(quality_action_target) == 1, "custom action dispatcher must match once"
 code = code.replace(quality_action_target, quality_action_target + 'case"TT_QUALITY_SELECT":if(window.__ttQualityController)window.__ttQualityController.select(t.videoId,t.id);break;', 1)
 
-code = code.replace('preferredVideoQuality:"auto"', 'preferredVideoQuality:"2160p",maxAv1BitrateMbps:"55",maxOtherBitrateMbps:"100",maxAv1PeakMbps:"100",maxVp9PeakMbps:"150",maxHevcPeakMbps:"150",maxAvcPeakMbps:"150",maxOtherPeakMbps:"150",tubeRushPlayer:"standard",liveLatencyProfile:"balanced",liveDropProtection:!0,liveAutoCatchupOnResume:!0', 1)
+code = code.replace('preferredVideoQuality:"auto"', 'preferredVideoQuality:window.TTEdition.defaultQuality,maxAv1BitrateMbps:"55",maxOtherBitrateMbps:"100",maxAv1PeakMbps:"100",maxVp9PeakMbps:"150",maxHevcPeakMbps:"150",maxAvcPeakMbps:"150",maxOtherPeakMbps:"150",tubeRushPlayer:"standard",liveLatencyProfile:"balanced",liveDropProtection:!0,liveAutoCatchupOnResume:!0', 1)
 
 player_target = '{name:ga("settings.options.videoPlayer.options.patching.title")'
 player_menu = (
@@ -167,7 +167,7 @@ assert code.count(updater_target) == 1, "updater_target must match once"
 code = code.replace(updater_target, updater_replacement, 1)
 
 updater_asset_target = 'o=a?"arm64-v8a"===a?n.assets.find(e=>e.name.includes("arm64.apk")).browser_download_url:n.assets.find(e=>e.name.includes("arm.apk")).browser_download_url:n.assets[0].browser_download_url'
-updater_asset_replacement = 'o=(a?"arm64-v8a"===a?n.assets.find(e=>e.name.includes("arm64.apk"))||n.assets[0]:n.assets.find(e=>e.name.includes("armv7.apk")||e.name.includes("arm.apk"))||n.assets[0]:n.assets[0]).browser_download_url'
+updater_asset_replacement = 'o=window.TTEdition.url(n)'
 assert code.count(updater_asset_target) == 1, "updater_asset_target must match once"
 code = code.replace(updater_asset_target, updater_asset_replacement, 1)
 
@@ -176,11 +176,32 @@ tag_replacement = 'r=n.tag_name.replace(/^v/,"").split("-")[0]'
 assert code.count(tag_target) == 1, "tag_target must match once"
 code = code.replace(tag_target, tag_replacement, 1)
 version_check = (repo_root / "scripts/release_version.js").read_text(encoding="utf-8").strip()
-comparison = "browser_download_url,r!==t"
+comparison = "o=window.TTEdition.url(n),r!==t){"
 assert code.count(comparison) == 1, "updater comparison must match once"
-code = code.replace(comparison, "browser_download_url,(" + version_check + ")(n.tag_name,t)", 1)
+code = code.replace(comparison, 'o=window.TTEdition.url(n),(' + version_check +
+    ')(n.tag_name,t)){if(!o){if(e)Va("Atualização indisponível","Não há APK compatível com esta edição.",null);return;}', 1)
 
+def replace_once(source, replacement):
+    global code
+    assert code.count(source) == 1, source
+    code = code.replace(source, replacement, 1)
 
+replace_once('version:window.h5vcc.tizentube.GetVersion()',
+             'version:window.h5vcc.tizentube.GetVersion()+" · "+window.TTEdition.summary')
+replace_once('value:"enableUpdater"}]}:null',
+             'value:"enableUpdater"},...window.TTEdition.alternatives.map(v=>Ha('
+             '{title:"Trocar para "+v.label,subtitle:"Instalar a mesma versão em outra edição"},'
+             '{icon:"SYSTEM_UPDATE"},[{customAction:{action:"TT_EDITION",parameters:v.key}}]))]}:null')
+replace_once('case"UPDATE_DOWNLOAD":',
+             'case"TT_EDITION":window.TTEdition.switchTo(t).then(url=>{if(url)ho("UPDATE_DOWNLOAD",url);'
+             'else Va("Edição indisponível","Verifique se a versão estável inclui o APK escolhido.",null)})'
+             '.catch(()=>Va("Falha ao consultar edições","Confira a conexão e tente novamente.",null));'
+             'break;case"UPDATE_DOWNLOAD":')
+quality_function = code[code.index('function Mr(e){var t=p(Cr,this).getAvailableQualityData();'):code.index('function Ir(){var e;if(!window._yttv')]
+replace_once(quality_function, 'function Mr(e){return window.TTEdition.quality(p(Cr,this).getAvailableQualityData(),e)}')
+replace_once('var s=Object.values(p(Cr,this).getVideoStats())',
+             'if(!a?.isPlaying&&!p(Dr,this))window.TTEdition.prime(p(Cr,this),r,Ma(wr));'
+             'var s=Object.values(p(Cr,this).getVideoStats())')
 social_target = 'options:[{name:"GitHub",link:"https://github.com/reisxd/TizenTube"},{name:"YouTube",link:"https://www.youtube.com/@tizenbrew"},{name:"Discord",link:"https://discord.gg/m2P7v8Y2qR"},{name:`Telegram (${ga("settings.options.socialMedia.announcements")})`,link:"https://t.me/tizentubecobaltofficial"},{name:`Telegram (${ga("settings.options.socialMedia.group")})`,link:"https://t.me/tizentubeofficial"},{name:ga("settings.options.socialMedia.website"),link:"https://tizentube.6513006.xyz"},{name:"Buy Me A Coffee",link:"https://www.buymeacoffee.com/reisxd"},{name:ga("settings.options.socialMedia.githubSponsors"),link:"https://github.com/sponsors/reisxd"}]'
 social_replacement = 'options:[{name:"GitHub",link:"https://github.com/HeliumMarcos"},{name:"Telegram",link:"https://t.me/HeliumMarcos"},{name:"Buy Me A Coffee",link:"https://buymeacoffee.com/heliumzyzzy"}]'
 assert code.count(social_target) == 1, "social_target not found"
@@ -1032,6 +1053,7 @@ with open(out_path, "w", encoding="utf-8", newline="\n") as f:
     policy = (repo_root / "scripts" / "l1" / "src" / "bitrate-policy.js").read_text(encoding="utf-8")
     live_policy = (repo_root / "scripts" / "l1" / "src" / "live-policy.js").read_text(encoding="utf-8")
     player = (repo_root / "scripts" / "player_mode.js").read_text(encoding="utf-8")
-    f.write(header + "\n" + player + "\n" + policy + "\n" + live_policy + "\n" + quality_runtime + runtime + code)
+    edition = (repo_root / "scripts" / "edition.js").read_text(encoding="utf-8")
+    f.write(header + "\n" + edition + "\n" + player + "\n" + policy + "\n" + live_policy + "\n" + quality_runtime + runtime + code)
 
 print("Built clean u.js:", os.path.getsize(out_path))

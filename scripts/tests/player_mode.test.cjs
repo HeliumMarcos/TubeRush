@@ -8,6 +8,8 @@ const script = fs.readFileSync(path.join(__dirname, '../player_mode.js'), 'utf8'
 function client({mode, live, paused, hash = '#/watch?v=A&list=L&t=5s', session = new Map(), fail} = {}) {
   const calls = [];
   const ctx = {
+    addEventListener: (ev,cb) => ctx[ev] = cb,
+    removeEventListener: ev => delete ctx[ev],
     URLSearchParams, console: {warn() {}},
     localStorage: {getItem: () => JSON.stringify({tubeRushPlayer: mode})},
     sessionStorage: {
@@ -57,7 +59,12 @@ test('VOD retains playlist, timestamp and pause only for this video', async () =
   target.currentTime += 0.25;
   after.play({target});
   assert.ok(paused);
+  assert.equal(target.currentTime,43.8);
   assert.equal(session.size, 0);
+  paused = false;
+  after.play({target});
+  assert.ok(paused, 'pause again if the player autostarts after seeking');
+  after.keydown();
   assert.equal(after.play, undefined);
   await c.select('media3');
   assert.equal(client({session,hash:'#/watch?v=B'}).play, undefined);

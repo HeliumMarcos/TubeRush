@@ -1,4 +1,4 @@
-"""Prepare a dedicated Cobalt checkout and build the ARMv7 TubeRush candidate."""
+"""Prepare a dedicated Cobalt checkout and build one TubeRush Android edition."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -71,14 +71,36 @@ def verify_branding(archive):
                 raise SystemExit(f"Incorrect TubeRush artwork: {src}")
 
 
-def verify(apk):
+EDITIONS = {
+    "uhd": ("android-arm", "armeabi-v7a", 34, "TubeRush-4k-a14-v7.apk"),
+    "armv7": ("android-arm", "armeabi-v7a", 29, "TubeRush-armv7.apk"),
+    "arm64": ("android-arm64", "arm64-v8a", 29, "TubeRush-arm64.apk"),
+}
+
+
+def verify(apk, edition="armv7"):
+    _, abi, _, _ = EDITIONS[edition]
     with zipfile.ZipFile(apk) as archive:
         verify_branding(archive)
-        lib = archive.read("lib/armeabi-v7a/libchrobalt.so")
+        libs = [name for name in archive.namelist() if name.startswith("lib/") and name.endswith(".so")]
+        if {name.split("/")[1] for name in libs} != {abi}:
+            raise SystemExit(f"Expected only {abi} libraries")
+        for name in libs:
+            with archive.open(name) as stream:
+                header = stream.read(64)
+                wide = abi == "arm64-v8a"
+                if header[:6] != (b"\x7fELF\x02\x01" if wide else b"\x7fELF\x01\x01") or (
+                        header[18:20] != (b"\xb7\x00" if wide else b"\x28\x00")):
+                    raise SystemExit(f"Incorrect ELF for {name}")
+                if wide:
+                    stream.seek(int.from_bytes(header[32:40], "little"))
+                    for _ in range(int.from_bytes(header[56:58], "little")):
+                        ph = stream.read(int.from_bytes(header[54:56], "little"))
+                        if int.from_bytes(ph[:4], "little") == 1 and int.from_bytes(ph[48:56], "little") < 16384:
+                            raise SystemExit(f"Unaligned ARM64 load segment in {name}")
+        lib = archive.read(f"lib/{abi}/libchrobalt.so")
         if archive.testzip() is not None:
             raise SystemExit("Corrupt APK")
-    if lib[:6] != b"\x7fELF\x01\x01" or lib[18:20] != b"\x28\x00":
-        raise SystemExit("Expected a 32-bit ARM ELF")
     versions = set(re.findall(rb"27\.lts\.\d+", lib))
     if versions != {b"27.lts.30"}:
         raise SystemExit(f"Unexpected native Cobalt version: {versions}")
@@ -87,11 +109,17 @@ def verify(apk):
     print(hashlib.sha256(apk.read_bytes()).hexdigest(), apk.name)
 
 
-def verify_debug_mode(src, apk, config):
+def verify_debug_mode(src, apk, config, edition):
     aapt = src / "third_party/android_sdk/public/build-tools/36.0.0/aapt2"
     lines = subprocess.check_output([str(aapt), "dump", "badging", str(apk)]).splitlines()
     if not any(line.startswith(b"package: name='io.gh.heliummarcos.tizentube.cobalt'") for line in lines):
         raise SystemExit("Missing TubeRush package in compiled manifest")
+    sdk = EDITIONS[edition][2]
+    if f"minSdkVersion:'{sdk}'".encode() not in lines:
+        raise SystemExit(f"Expected minimum SDK {sdk}")
+    xml = subprocess.check_output([str(aapt), "dump", "xmltree", str(apk), "--file", "AndroidManifest.xml"]).decode()
+    if not re.search(r'tuberush\.edition"[^\n]*\n[^\n]*="'+edition+'"', xml):
+        raise SystemExit("Wrong Android edition metadata")
     if (b"application-debuggable" in lines) != (config == "qa"):
         raise SystemExit(f"Unexpected Android debugging setting for {config}")
 
@@ -100,6 +128,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("src", type=Path, help="dedicated, synced upstream src directory")
     parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--edition", choices=EDITIONS, default="armv7")
     parser.add_argument("--config", choices=("qa", "gold"), default="qa")
     parser.add_argument("-j", type=int, default=6)
     args = parser.parse_args()
@@ -107,14 +136,24 @@ def main():
     overlay(src)
     if args.prepare_only:
         return
-    out = "out/android-arm_" + args.config
-    subprocess.run(["python3", "cobalt/build/gn.py", "-p", "android-arm",
+    platform, _, _, filename = EDITIONS[args.edition]
+    out = "out/" + platform + "_" + args.config
+    subprocess.run(["python3", "cobalt/build/gn.py", "-p", platform,
                     "-c", args.config, "--no-rbe"], cwd=src, check=True)
+    if args.edition == "uhd":
+        with (src / out / "args.gn").open("a", encoding="utf-8") as f:
+            f.write("tuberush_uhd = true\n")
+        subprocess.run(["gn", "gen", out], cwd=src, check=True)
     subprocess.run(["autoninja", "-C", out, "-j", str(args.j),
                     "cobalt/android:cobalt_apk"], cwd=src, check=True)
     apk = src / out / "apks/Cobalt.apk"
-    verify(apk)
-    verify_debug_mode(src, apk, args.config)
+    verify(apk, args.edition)
+    verify_debug_mode(src, apk, args.config, args.edition)
+    # ARMv7 profiles share object files. Preserve each unsigned artifact separately.
+    destination = src / out / "apks" / filename
+    import shutil
+    shutil.copyfile(apk, destination)
+    print("Unsigned:", destination)
 
 
 if __name__ == "__main__":

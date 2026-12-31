@@ -66,6 +66,7 @@
         <profileable android:shell="true" android:enabled="true" />
         {% endif %}
         {% block main_activity %}
+        <meta-data android:name="tuberush.edition" android:value="{{ tuberush_edition | default('armv7') }}"/>
         <activity android:name="dev.cobalt.app.MainActivity"
                   android:launchMode="singleTask"
                   android:theme="@style/CobaltTheme"

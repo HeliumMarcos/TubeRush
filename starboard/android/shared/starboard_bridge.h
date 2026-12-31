@@ -125,6 +125,7 @@ class StarboardBridge {
   bool InstallAppFromURL(JNIEnv* env, const char* url) const;
   std::string GetVersion(JNIEnv* env) const;
   std::string GetArchitecture(JNIEnv* env) const;
+  std::string GetDeviceProfile(JNIEnv* env) const;
   std::string GetBrandAndModel(JNIEnv* env) const;
   void SetFrameRate(JNIEnv* env, float frame_rate) const;
   void EnterPIP(JNIEnv* env) const;

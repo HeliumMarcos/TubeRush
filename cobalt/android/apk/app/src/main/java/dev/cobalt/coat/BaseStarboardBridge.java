@@ -1190,6 +1190,37 @@ public class BaseStarboardBridge {
   }
 
   @CalledByNative
+  protected String getDeviceProfile() {
+    try {
+      android.content.pm.ApplicationInfo info = mAppContext.getPackageManager()
+          .getApplicationInfo(mAppContext.getPackageName(), android.content.pm.PackageManager.GET_META_DATA);
+      org.json.JSONObject profile = new org.json.JSONObject();
+      profile.put("edition", info.metaData.getString("tuberush.edition", "unknown"));
+      profile.put("sdk", Build.VERSION.SDK_INT);
+      profile.put("abi", android.os.Process.is64Bit() ? "arm64-v8a" : "armeabi-v7a");
+      profile.put("abis", new org.json.JSONArray(java.util.Arrays.asList(Build.SUPPORTED_ABIS)));
+      DisplayManager manager = (DisplayManager) mAppContext.getSystemService(Context.DISPLAY_SERVICE);
+      Display display = manager == null ? null : manager.getDisplay(Display.DEFAULT_DISPLAY);
+      if (display != null) {
+        Display.Mode mode = display.getMode();
+        profile.put("width", mode.getPhysicalWidth());
+        profile.put("height", mode.getPhysicalHeight());
+        profile.put("hz", mode.getRefreshRate());
+        for (Display.Mode supported : display.getSupportedModes()) {
+          if (supported.getPhysicalWidth() >= 3840 && supported.getPhysicalHeight() >= 2160) {
+            profile.put("supportsUhd", true);
+            break;
+          }
+        }
+      }
+      return profile.toString();
+    } catch (android.content.pm.PackageManager.NameNotFoundException | org.json.JSONException
+             | RuntimeException error) {
+      return "{}";
+    }
+  }
+
+  @CalledByNative
   protected String getArchitecture() {
     return Build.SUPPORTED_ABIS[0];
   }

@@ -521,6 +521,11 @@ std::string StarboardBridge::GetArchitecture(JNIEnv* env) const {
   return ConvertJavaStringToUTF8(
       env, Java_BaseStarboardBridge_getArchitecture(env, j_starboard_bridge_));
 }
+std::string StarboardBridge::GetDeviceProfile(JNIEnv* env) const {
+  SB_CHECK(env);
+  return ConvertJavaStringToUTF8(
+      env, Java_BaseStarboardBridge_getDeviceProfile(env, j_starboard_bridge_));
+}
 
 std::string StarboardBridge::GetBrandAndModel(JNIEnv* env) const {
   SB_CHECK(env);

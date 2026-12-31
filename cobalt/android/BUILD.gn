@@ -5,6 +5,18 @@ import("//cobalt/build/configs/cobalt.gni")
 import("//third_party/icu/config.gni")
 import("//third_party/jni_zero/jni_zero.gni")
 
+declare_args() {
+  tuberush_uhd = false
+}
+
+assert(!tuberush_uhd || target_cpu == "arm", "4K Edition requires ARMv7")
+_tuberush_edition = "armv7"
+if (tuberush_uhd) {
+  _tuberush_edition = "uhd"
+} else if (target_cpu == "arm64") {
+  _tuberush_edition = "arm64"
+}
+
 java_cpp_template("cobalt_build_info_srcjar") {
   sources = [ "apk/app/src/main/java/dev/cobalt/coat/CobaltBuildInfo.tmpl" ]
   defines = []
@@ -22,6 +34,7 @@ jinja_template("cobalt_manifest") {
   variables = [
     "manifest_package=io.gh.heliummarcos.tizentube.cobalt",
     "build_type=$build_type",
+    "tuberush_edition=$_tuberush_edition",
   ]
 
   # TubeRush distributes the Android TV APK itself. Gold must also disable
@@ -433,8 +446,12 @@ android_apk("cobalt_apk") {
   shared_libraries = [ ":libchrobalt" ]
   srcjar_deps = [ ":libchrobalt__jni_registration" ]
   include_size_info = is_official_build
-  version_code = "220"
-  version_name = "2.2.0"
+  min_sdk_version = 29
+  if (tuberush_uhd) {
+    min_sdk_version = 34
+  }
+  version_code = "221"
+  version_name = "2.3.0-alpha.1"
 }
 
 robolectric_binary("cobalt_coat_junit_tests") {

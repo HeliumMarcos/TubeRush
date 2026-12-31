@@ -14,23 +14,41 @@
       sessionStorage.removeItem(key);
       const resume = JSON.parse(pending);
       if (resume.expires > Date.now() && (!id() || resume.id === id())) {
+        // Media3 may start a second time when the initial 4K format replaces
+        // the seek buffer. Guard that short transition, never a viewer action.
+        let guardUntil = 0, corrected = false;
+        const events = ["keydown", "pointerdown", "touchstart"];
+        const stop = () => {
+          document.removeEventListener("timeupdate", restore, true);
+          document.removeEventListener("playing", restore, true);
+          events.forEach(event => window.removeEventListener?.(event, stop, true));
+        };
         const restore = event => {
           const video = event.target;
-          if (resume.expires <= Date.now() || (id() && id() !== resume.id)) {
-            document.removeEventListener("timeupdate", restore, true);
+          if (Date.now() >= (guardUntil || resume.expires) || (id() && id() !== resume.id)) {
+            stop();
             return;
           }
-          // Cobalt may fire playing during the initial seek, before YouTube
-          // has completed autoplay. Wait for the clock to actually advance.
           if (video.tagName !== "VIDEO" || !video.videoWidth || video.paused ||
               video.seeking || video.readyState < 3 || id() !== resume.id ||
-              video.currentTime <= resume.start + 0.1) return;
-          document.removeEventListener("timeupdate", restore, true);
+              (!guardUntil && video.currentTime <= resume.start + 0.1)) return;
+          if (!guardUntil) {
+            guardUntil = Math.min(resume.expires, Date.now() + 5000);
+            window.setTimeout?.(stop, 5000);
+          }
           const player = document.querySelector(".html5-video-player");
           if (player?.pauseVideo) player.pauseVideo();
-          else video.pause();
+          if (!video.paused) video.pause();
+          if (!corrected && Number.isFinite(resume.position) &&
+              Math.abs(video.currentTime - resume.position) > 0.5) {
+            corrected = true;
+            video.currentTime = resume.position;
+          }
         };
+        events.forEach(event => window.addEventListener?.(event, stop, true));
+        document.addEventListener("playing", restore, true);
         document.addEventListener("timeupdate", restore, true);
+        window.setTimeout?.(stop, Math.max(0, resume.expires - Date.now()));
       }
     }
   } catch (error) { warn(error); }
@@ -51,7 +69,7 @@
         params.delete("start");
         if (!live && video.currentTime > 0) params.set("t", Math.floor(video.currentTime) + "s");
         if (video.paused && !live) {
-          sessionStorage.setItem(key, JSON.stringify({ id: id(), start: Math.floor(video.currentTime), expires: Date.now() + 60000 }));
+          sessionStorage.setItem(key, JSON.stringify({ id: id(), start: Math.floor(video.currentTime), position: video.currentTime, expires: Date.now() + 60000 }));
         }
         history.replaceState(history.state, "", "#/watch?" + params);
         location.reload();
