@@ -27,9 +27,9 @@ Both players are included in all three editions. For Android 7–9, keep [2.2.0 
 |---|---|---|
 | 32-bit ARM apps with 4K output, including TCL C7K | **[TubeRush-4k-a14-v7.apk](https://github.com/HeliumMarcos/TubeRush/releases/download/v2.3.0/TubeRush-4k-a14-v7.apk)** | Android 14+ |
 | 32-bit ARM apps, Full HD or 4K | **[TubeRush-armv7.apk](https://github.com/HeliumMarcos/TubeRush/releases/download/v2.3.0/TubeRush-armv7.apk)** | Android 10+ |
-| 64-bit ARM apps, Full HD or 4K | ARM64 · build in progress | Android 10+ |
+| 64-bit ARM apps, Full HD or 4K | ARM64 (64-bit, <code>arm64-v8a</code>) · build in progress | Android 10+ |
 
-Check the Android runtime with `adb shell getprop ro.product.cpu.abilist`. Choose the 64-bit APK only if the list includes `arm64-v8a`. Physical ARM64 playback testing is pending.
+Check the Android runtime with `adb shell getprop ro.product.cpu.abilist`. Choose the 64-bit APK only if the list includes `arm64-v8a`. Physical ARM64 playback testing is pending. An ARMv8-A processor can run 32-bit Android. If the OS only lists 32-bit ARM ABIs, choose ARMv7.
 
 In **4K Edition**, the **2160p** preference prioritizes an eligible UHD track from the first frame of on-demand videos. Android controls the UI resolution. If no 4K track meets your bitrate limits or the video only offers lower resolutions, compatible tracks remain available. Choose **Automática** in the quality menu to allow adaptive resolution. Live streams follow their own policy.
 
